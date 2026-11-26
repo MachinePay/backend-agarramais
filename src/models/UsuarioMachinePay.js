@@ -37,6 +37,19 @@ const UsuarioMachinePay = sequelize.define(
       type: DataTypes.STRING(255),
       comment: "Nome do ponto como aparece no painel Machine Pay",
     },
+    origem: {
+      type: DataTypes.STRING(10),
+      allowNull: false,
+      defaultValue: "AVULSO",
+      comment:
+        "MAQUINA = ID de uma máquina da Agarramais (some se ela for desativada/excluída); AVULSO = ID de outro cliente",
+    },
+    favorito: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      comment: "Marcado pelo próprio suporte: aparece no topo da página",
+    },
     usrId: {
       type: DataTypes.STRING(50),
       field: "usr_id",

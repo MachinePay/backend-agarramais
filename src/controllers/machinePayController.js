@@ -72,7 +72,8 @@ export const listarMaquinasMachinePay = async (req, res) => {
         },
       },
       attributes: atributosMaquina,
-      include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+      // Só máquinas de lojas ativas (máquina desativada já sai pelo "ativo").
+      include: [{ model: Loja, as: "loja", attributes: ["id", "nome"], where: { ativo: true } }],
       order: [["codigo", "ASC"]],
     });
 
@@ -93,7 +94,8 @@ export const consultarStatusMaquinas = async (req, res) => {
         },
       },
       attributes: atributosMaquina,
-      include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+      // Só máquinas de lojas ativas (máquina desativada já sai pelo "ativo").
+      include: [{ model: Loja, as: "loja", attributes: ["id", "nome"], where: { ativo: true } }],
       order: [["codigo", "ASC"]],
     });
 

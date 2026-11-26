@@ -132,6 +132,17 @@ const startServer = async () => {
     await sequelize.query(`
       ALTER TABLE "usuario_machine_pay"
         ADD COLUMN IF NOT EXISTS "sistema" VARCHAR(20) NOT NULL DEFAULT 'MACHINE_PAY';
+      ALTER TABLE "usuario_machine_pay"
+        ADD COLUMN IF NOT EXISTS "favorito" BOOLEAN NOT NULL DEFAULT false;
+      ALTER TABLE "usuario_machine_pay"
+        ADD COLUMN IF NOT EXISTS "origem" VARCHAR(10) NOT NULL DEFAULT 'AVULSO';
+      -- Liberações cujo ID é (ou foi) de uma máquina da Agarramais.
+      UPDATE "usuario_machine_pay" p SET "origem" = 'MAQUINA'
+      WHERE p."origem" = 'AVULSO' AND EXISTS (
+        SELECT 1 FROM "maquinas" m
+        WHERE (p."sistema" = 'MACHINE_PAY' AND TRIM(m."machine_pay_pos_id") = p."pos_id")
+           OR (p."sistema" = 'COMPACT_PAY' AND TRIM(m."compact_pay_id") = p."pos_id")
+      );
       DROP INDEX IF EXISTS "usuario_machine_pay_usuario_id_pos_id";
       CREATE UNIQUE INDEX IF NOT EXISTS "usuario_machine_pay_usuario_sistema_pos"
         ON "usuario_machine_pay" ("usuario_id", "sistema", "pos_id");

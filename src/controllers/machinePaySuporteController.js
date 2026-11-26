@@ -50,7 +50,8 @@ async function buscarPermissao(req) {
   const permissao = await UsuarioMachinePay.findOne({
     where: { usuarioId: req.usuario.id, sistema, posId },
   });
-  if (!permissao) {
+  const maquina = permissao && (await maquinasPorId(sistema, [posId])).get(posId);
+  if (!permissao || !visivel(permissao, maquina)) {
     throw erroHttp(403, "Você não tem acesso a esta máquina.");
   }
   return permissao;
@@ -58,8 +59,18 @@ async function buscarPermissao(req) {
 
 const campoId = (sistema) => (sistema === "COMPACT_PAY" ? "compactPayId" : "machinePayPosId");
 
+// Máquina em uso = ativa e numa loja ativa. Desativada (ou de loja
+// desativada) não aparece para o suporte.
+const emUso = (maquina) => Boolean(maquina.ativo) && maquina.loja?.ativo !== false;
+
+// Liberação visível para o suporte: ID de máquina em uso, ou ID avulso (de
+// outro cliente) que não é de nenhuma máquina. ID de máquina desativada ou
+// excluída não aparece.
+const visivel = (permissao, maquina) =>
+  maquina ? emUso(maquina) : permissao.origem !== "MAQUINA";
+
 // Máquinas do sistema com o mesmo ID (para mostrar código e loja). Se duas
-// máquinas usam o mesmo ID, vale a ativa.
+// máquinas usam o mesmo ID, vale a que está em uso.
 async function maquinasPorId(sistema, ids) {
   const mapa = new Map();
   if (!ids.length) return mapa;
@@ -67,11 +78,11 @@ async function maquinasPorId(sistema, ids) {
   const maquinas = await Maquina.findAll({
     where: { [campo]: { [Op.in]: ids } },
     attributes: ["id", "codigo", "nome", "machinePayPosId", "machinePayUsrId", "compactPayId", "ativo"],
-    include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+    include: [{ model: Loja, as: "loja", attributes: ["id", "nome", "ativo"] }],
   });
   for (const maquina of maquinas) {
     const id = normalizarPosId(maquina[campo]);
-    if (!mapa.has(id) || maquina.ativo) mapa.set(id, maquina);
+    if (!mapa.has(id) || emUso(maquina)) mapa.set(id, maquina);
   }
   return mapa;
 }
@@ -105,7 +116,10 @@ export const listarMeusLeitores = async (req, res) => {
   try {
     const permitidos = await UsuarioMachinePay.findAll({
       where: { usuarioId: req.usuario.id },
-      order: [["nome", "ASC"]],
+      order: [
+        ["favorito", "DESC"],
+        ["nome", "ASC"],
+      ],
       raw: true,
     });
 
@@ -117,13 +131,18 @@ export const listarMeusLeitores = async (req, res) => {
       );
     }
 
+    // ID de máquina desativada fica de fora. ID que não é de nenhuma máquina
+    // do sistema (adicionado avulso) continua aparecendo.
+    const visiveis = permitidos.filter((p) => visivel(p, maquinas[p.sistema]?.get(p.posId)));
+
     res.json(
-      permitidos.map((p) => {
+      visiveis.map((p) => {
         const maquina = maquinas[p.sistema]?.get(p.posId);
         return {
           sistema: p.sistema,
           posId: p.posId,
           nome: p.nome,
+          favorito: Boolean(p.favorito),
           maquina: maquina
             ? { codigo: maquina.codigo, nome: maquina.nome, lojaNome: maquina.loja?.nome || null }
             : null,
@@ -135,6 +154,38 @@ export const listarMeusLeitores = async (req, res) => {
   }
 };
 
+// O status da Machine Pay só sai certo com a conta (usr) dona do leitor: com
+// outra conta o painel não acha o POS ID e o resultado vira "desconhecido".
+// Sem conta conhecida (ou com a conta errada), procura o leitor em todos os
+// clientes e guarda a conta achada para as próximas consultas.
+async function statusMachinePay(permissao) {
+  const posId = permissao.posId;
+  let usrId = permissao.usrId;
+  if (!usrId) {
+    const maquinas = await maquinasPorId("MACHINE_PAY", [posId]);
+    const salvo = await MachinePayStatus.findByPk(posId, { attributes: ["usrId"], raw: true });
+    usrId = maquinas.get(posId)?.machinePayUsrId || salvo?.usrId || null;
+  }
+
+  let status = usrId ? await consultarStatusMachinePay({ posId, usrId }) : null;
+  if (!status || status.status === "desconhecido") {
+    const leitor = await buscarLeitor("MACHINE_PAY", posId);
+    if (leitor?.usrId && leitor.usrId !== usrId) {
+      usrId = leitor.usrId;
+      status = await consultarStatusMachinePay({ posId, usrId });
+    }
+  }
+  if (usrId && usrId !== permissao.usrId) await permissao.update({ usrId });
+
+  return (
+    status || {
+      online: false,
+      status: "desconhecido",
+      consultadoEm: new Date().toISOString(),
+    }
+  );
+}
+
 export const consultarStatusLeitor = async (req, res) => {
   try {
     const permissao = await buscarPermissao(req);
@@ -142,10 +193,7 @@ export const consultarStatusLeitor = async (req, res) => {
     if (permissao.sistema === "COMPACT_PAY") {
       status = await consultarStatusCompactPay({ compactPayId: permissao.posId });
     } else {
-      const maquinas = await maquinasPorId("MACHINE_PAY", [permissao.posId]);
-      const usrId =
-        permissao.usrId || maquinas.get(permissao.posId)?.machinePayUsrId || undefined;
-      status = await consultarStatusMachinePay({ posId: permissao.posId, usrId });
+      status = await statusMachinePay(permissao);
     }
     res.json({
       sistema: permissao.sistema,
@@ -189,6 +237,17 @@ export const enviarCreditoLeitor = async (req, res) => {
     res.json({ sistema: permissao.sistema, posId: permissao.posId, sucesso, creditos });
   } catch (error) {
     responderErro(res, error, "Não foi possível enviar o crédito");
+  }
+};
+
+// Favoritar / desfavoritar: favoritos aparecem no topo e destacados.
+export const favoritarLeitor = async (req, res) => {
+  try {
+    const permissao = await buscarPermissao(req);
+    await permissao.update({ favorito: Boolean(req.body?.favorito) });
+    res.json({ sistema: permissao.sistema, posId: permissao.posId, favorito: permissao.favorito });
+  } catch (error) {
+    responderErro(res, error, "Não foi possível favoritar");
   }
 };
 
@@ -248,8 +307,10 @@ export const consultarTransacoesLeitor = async (req, res) => {
 
 // ---- Admin (cadastro do usuário SUPORTE) ----
 
-// Todas as máquinas do sistema com POS ID da Machine Pay ou ID da CompactPay.
-// O nome da Machine Pay vem da última leitura do monitoramento.
+// Máquinas em uso (ativas, em loja ativa) com POS ID da Machine Pay ou ID da
+// CompactPay. O nome da Machine Pay vem da última leitura do monitoramento.
+// "desativados" = IDs que só existem em máquinas desativadas: o cadastro tira
+// esses IDs da seleção do suporte.
 export const listarMaquinasCadastradasParaSuporte = async (req, res) => {
   try {
     const maquinas = await Maquina.findAll({
@@ -260,9 +321,24 @@ export const listarMaquinasCadastradasParaSuporte = async (req, res) => {
         ],
       },
       attributes: ["id", "codigo", "nome", "machinePayPosId", "machinePayUsrId", "compactPayId", "ativo"],
-      include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+      include: [{ model: Loja, as: "loja", attributes: ["id", "nome", "ativo"] }],
       order: [["codigo", "ASC"]],
     });
+
+    const chavesDaMaquina = (m) =>
+      [
+        normalizarPosId(m.machinePayPosId) && `MACHINE_PAY:${normalizarPosId(m.machinePayPosId)}`,
+        normalizarPosId(m.compactPayId) && `COMPACT_PAY:${normalizarPosId(m.compactPayId)}`,
+      ].filter(Boolean);
+    const chavesEmUso = new Set(maquinas.filter(emUso).flatMap(chavesDaMaquina));
+    const desativados = [
+      ...new Set(
+        maquinas
+          .filter((m) => !emUso(m))
+          .flatMap(chavesDaMaquina)
+          .filter((chave) => !chavesEmUso.has(chave)),
+      ),
+    ];
 
     const posIdsMachinePay = maquinas
       .map((m) => normalizarPosId(m.machinePayPosId))
@@ -281,7 +357,7 @@ export const listarMaquinasCadastradasParaSuporte = async (req, res) => {
       if (!itens.has(chave) || (ativo && !itens.get(chave).ativo)) itens.set(chave, item);
     };
 
-    for (const m of maquinas) {
+    for (const m of maquinas.filter(emUso)) {
       const base = {
         maquinaId: m.id,
         codigo: m.codigo,
@@ -312,7 +388,7 @@ export const listarMaquinasCadastradasParaSuporte = async (req, res) => {
       }
     }
 
-    res.json([...itens.values()]);
+    res.json({ maquinas: [...itens.values()], desativados });
   } catch (error) {
     responderErro(res, error, "Erro ao listar máquinas");
   }

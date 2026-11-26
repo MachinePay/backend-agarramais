@@ -4,6 +4,7 @@ import {
   consultarStatusLeitor,
   consultarTransacoesLeitor,
   enviarCreditoLeitor,
+  favoritarLeitor,
   listarMaquinasCadastradasParaSuporte,
   listarMeusLeitores,
 } from "../controllers/machinePaySuporteController.js";
@@ -35,6 +36,11 @@ router.get(
   "/leitores/:sistema/:posId/transacoes",
   autorizarRole("SUPORTE"),
   consultarTransacoesLeitor,
+);
+router.patch(
+  "/leitores/:sistema/:posId/favorito",
+  autorizarRole("SUPORTE"),
+  favoritarLeitor,
 );
 router.post(
   "/leitores/:sistema/:posId/creditos",

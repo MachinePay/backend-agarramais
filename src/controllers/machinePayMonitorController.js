@@ -47,9 +47,10 @@ const numeroDoPonto = (nome) => {
 
 async function mapaVinculos() {
   const maquinas = await Maquina.findAll({
-    where: { machinePayPosId: { [Op.ne]: null } },
+    // Máquina desativada/excluída ou de loja desativada não aparece na tela.
+    where: { ativo: true, machinePayPosId: { [Op.ne]: null } },
     attributes: ["id", "codigo", "nome", "lojaId", "machinePayPosId"],
-    include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+    include: [{ model: Loja, as: "loja", attributes: ["id", "nome"], where: { ativo: true } }],
   });
   return new Map(
     maquinas.map((m) => [

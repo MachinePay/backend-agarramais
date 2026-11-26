@@ -5,6 +5,7 @@
 
 import { Op } from "sequelize";
 import {
+  Loja,
   Maquina,
   MachinePayStatus,
   MachinePayDiario,
@@ -67,9 +68,11 @@ const posIdsSemDono = new Set();
 // sempre, sem precisar ser descoberta de novo.
 async function resolverContasMonitoradas() {
   const [maquinas, contasSalvas] = await Promise.all([
+    // Só máquinas ativas de lojas ativas: desativadas não são monitoradas.
     Maquina.findAll({
-      where: { machinePayPosId: { [Op.ne]: null } },
+      where: { ativo: true, machinePayPosId: { [Op.ne]: null } },
       attributes: ["id", "machinePayPosId", "machinePayUsrId"],
+      include: [{ model: Loja, as: "loja", attributes: [], where: { ativo: true } }],
     }),
     MachinePayConta.findAll({ attributes: ["usrId"], raw: true }),
   ]);

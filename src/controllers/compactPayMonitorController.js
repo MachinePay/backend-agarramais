@@ -48,7 +48,8 @@ async function maquinasVinculadas() {
   const maquinas = await Maquina.findAll({
     where: { ativo: true, compactPayId: { [Op.ne]: null } },
     attributes: ["id", "codigo", "nome", "lojaId", "compactPayId"],
-    include: [{ model: Loja, as: "loja", attributes: ["id", "nome"] }],
+    // Só máquinas ativas de lojas ativas.
+    include: [{ model: Loja, as: "loja", attributes: ["id", "nome"], where: { ativo: true } }],
     order: [["codigo", "ASC"]],
   });
   return maquinas

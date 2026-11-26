@@ -23,6 +23,8 @@ export async function up(queryInterface, Sequelize) {
     pos_id: { type: Sequelize.STRING(50), allowNull: false },
     nome: { type: Sequelize.STRING(255), allowNull: true },
     usr_id: { type: Sequelize.STRING(50), allowNull: true },
+    favorito: { type: Sequelize.BOOLEAN, allowNull: false, defaultValue: false },
+    origem: { type: Sequelize.STRING(10), allowNull: false, defaultValue: "AVULSO" },
     createdAt: { allowNull: false, type: Sequelize.DATE },
     updatedAt: { allowNull: false, type: Sequelize.DATE },
   });

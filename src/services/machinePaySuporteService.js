@@ -64,11 +64,14 @@ async function contasConhecidas() {
   ].filter(Boolean);
 }
 
-async function leiturasDaConta(usrId) {
+// Guarda a promessa (não só o resultado): buscas ao mesmo tempo (ex.: status
+// de várias máquinas abrindo a página) reaproveitam a mesma leitura da conta.
+function leiturasDaConta(usrId) {
   const cache = cacheContas.get(usrId);
   if (cache && cache.expiraEm > Date.now()) return cache.leituras;
-  const leituras = parsearPainelMaquinas(await listarMaquinasCadastradas({ usrId }));
+  const leituras = listarMaquinasCadastradas({ usrId }).then(parsearPainelMaquinas);
   cacheContas.set(usrId, { leituras, expiraEm: Date.now() + CACHE_CONTA_MS });
+  leituras.catch(() => cacheContas.delete(usrId));
   return leituras;
 }
 
