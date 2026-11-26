@@ -127,6 +127,16 @@ const startServer = async () => {
     await sequelize.sync();
     console.log("✅ Database sincronizado!");
 
+    // Leitores liberados para o SUPORTE: coluna "sistema" (Machine Pay ou
+    // CompactPay) e índice único por usuário + sistema + ID.
+    await sequelize.query(`
+      ALTER TABLE "usuario_machine_pay"
+        ADD COLUMN IF NOT EXISTS "sistema" VARCHAR(20) NOT NULL DEFAULT 'MACHINE_PAY';
+      DROP INDEX IF EXISTS "usuario_machine_pay_usuario_id_pos_id";
+      CREATE UNIQUE INDEX IF NOT EXISTS "usuario_machine_pay_usuario_sistema_pos"
+        ON "usuario_machine_pay" ("usuario_id", "sistema", "pos_id");
+    `);
+
     const queryInterface = sequelize.getQueryInterface();
     const colunasMaquinas = await queryInterface.describeTable("maquinas");
     if (!colunasMaquinas.machine_pay_pos_id) {

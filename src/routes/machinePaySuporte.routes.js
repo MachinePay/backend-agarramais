@@ -25,18 +25,19 @@ router.get(
   autorizarRole("ADMIN"),
   listarMaquinasCadastradasParaSuporte,
 );
-router.get("/admin/buscar/:posId", autorizarRole("ADMIN"), buscarLeitorParaSuporte);
+router.get("/admin/buscar/:sistema/:posId", autorizarRole("ADMIN"), buscarLeitorParaSuporte);
 
-// Página Machine Pay do suporte — só os leitores liberados para ele
+// Página Machine Pay do suporte — só os leitores liberados para ele.
+// :sistema = MACHINE_PAY ou COMPACT_PAY
 router.get("/leitores", autorizarRole("SUPORTE"), listarMeusLeitores);
-router.get("/leitores/:posId/status", autorizarRole("SUPORTE"), consultarStatusLeitor);
+router.get("/leitores/:sistema/:posId/status", autorizarRole("SUPORTE"), consultarStatusLeitor);
 router.get(
-  "/leitores/:posId/transacoes",
+  "/leitores/:sistema/:posId/transacoes",
   autorizarRole("SUPORTE"),
   consultarTransacoesLeitor,
 );
 router.post(
-  "/leitores/:posId/creditos",
+  "/leitores/:sistema/:posId/creditos",
   autorizarRole("SUPORTE"),
   registrarLog("CREDITO_MACHINE_PAY_SUPORTE", "UsuarioMachinePay"),
   enviarCreditoLeitor,

@@ -15,14 +15,20 @@ export async function up(queryInterface, Sequelize) {
       references: { model: "usuarios", key: "id" },
       onDelete: "CASCADE",
     },
+    sistema: {
+      type: Sequelize.STRING(20),
+      allowNull: false,
+      defaultValue: "MACHINE_PAY",
+    },
     pos_id: { type: Sequelize.STRING(50), allowNull: false },
     nome: { type: Sequelize.STRING(255), allowNull: true },
     usr_id: { type: Sequelize.STRING(50), allowNull: true },
     createdAt: { allowNull: false, type: Sequelize.DATE },
     updatedAt: { allowNull: false, type: Sequelize.DATE },
   });
-  await queryInterface.addIndex("usuario_machine_pay", ["usuario_id", "pos_id"], {
+  await queryInterface.addIndex("usuario_machine_pay", ["usuario_id", "sistema", "pos_id"], {
     unique: true,
+    name: "usuario_machine_pay_usuario_sistema_pos",
   });
 }
 

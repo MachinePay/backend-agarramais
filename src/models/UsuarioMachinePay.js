@@ -1,10 +1,11 @@
 import { DataTypes } from "sequelize";
 import { sequelize } from "../database/connection.js";
 
-// Leitores Machine Pay (POS ID) liberados para um usuário SUPORTE. Na página
-// Machine Pay do suporte ele vê só estes: status online, envio de crédito e se
-// o pulso chegou. O POS ID não precisa estar cadastrado numa máquina do
-// sistema; o nome vem do painel Machine Pay no momento em que o admin adiciona.
+// Leitores de pagamento liberados para um usuário SUPORTE: POS ID da Machine
+// Pay ou ID da placa CompactPay (campo "sistema"). Na página Machine Pay do
+// suporte ele vê só estes: status online, envio de crédito e se o pulso
+// chegou. O ID não precisa estar cadastrado numa máquina do sistema; o nome
+// vem da Machine Pay / CompactPay no momento em que o admin adiciona.
 const UsuarioMachinePay = sequelize.define(
   "UsuarioMachinePay",
   {
@@ -20,10 +21,17 @@ const UsuarioMachinePay = sequelize.define(
       references: { model: "usuarios", key: "id" },
       onDelete: "CASCADE",
     },
+    sistema: {
+      type: DataTypes.STRING(20),
+      allowNull: false,
+      defaultValue: "MACHINE_PAY",
+      comment: "MACHINE_PAY ou COMPACT_PAY",
+    },
     posId: {
       type: DataTypes.STRING(50),
       allowNull: false,
       field: "pos_id",
+      comment: "POS ID da Machine Pay ou ID da placa CompactPay",
     },
     nome: {
       type: DataTypes.STRING(255),
@@ -38,7 +46,8 @@ const UsuarioMachinePay = sequelize.define(
   {
     tableName: "usuario_machine_pay",
     timestamps: true,
-    indexes: [{ unique: true, fields: ["usuario_id", "pos_id"] }],
+    // Índice único (usuario_id, sistema, pos_id) e a coluna "sistema" em
+    // bancos antigos são criados na inicialização (server.js).
   },
 );
 

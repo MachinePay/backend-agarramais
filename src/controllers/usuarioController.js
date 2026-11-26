@@ -6,6 +6,11 @@ import {
 } from "../models/index.js";
 import { Op } from "sequelize";
 import { ROLES, ROLES_COM_LOJAS } from "../constants/roles.js";
+import {
+  SISTEMAS,
+  idValido,
+  normalizarPosId,
+} from "../services/machinePaySuporteService.js";
 
 // Cargo que recebe leitores Machine Pay liberados no cadastro.
 const ROLE_COM_MACHINE_PAY = "SUPORTE";
@@ -19,29 +24,34 @@ const includePermissoes = [
   {
     model: UsuarioMachinePay,
     as: "machinePayPermitidos",
-    attributes: ["id", "posId", "nome", "usrId"],
+    attributes: ["id", "sistema", "posId", "nome", "usrId"],
   },
 ];
 
-// Troca os leitores Machine Pay liberados do usuário pela lista recebida
-// ([{ posId, nome, usrId }]). Cargos que não são SUPORTE ficam sem nenhum.
+// Troca os leitores liberados do usuário pela lista recebida
+// ([{ sistema, posId, nome, usrId }], sistema = MACHINE_PAY ou COMPACT_PAY).
+// Cargos que não são SUPORTE ficam sem nenhum.
 async function salvarMachinePayPermitidos(usuarioId, role, lista) {
   await UsuarioMachinePay.destroy({ where: { usuarioId } });
   if (role !== ROLE_COM_MACHINE_PAY || !Array.isArray(lista)) return;
 
-  const porPosId = new Map();
+  const porChave = new Map();
   for (const item of lista) {
-    const posId = String(item?.posId ?? "").trim();
-    if (!/^\d{1,50}$/.test(posId) || porPosId.has(posId)) continue;
-    porPosId.set(posId, {
+    const sistema = String(item?.sistema || "MACHINE_PAY").toUpperCase();
+    const posId = normalizarPosId(item?.posId);
+    if (!SISTEMAS.includes(sistema) || !idValido(sistema, posId)) continue;
+    const chave = `${sistema}:${posId}`;
+    if (porChave.has(chave)) continue;
+    porChave.set(chave, {
       usuarioId,
+      sistema,
       posId,
       nome: item.nome ? String(item.nome).trim().slice(0, 255) : null,
       usrId: item.usrId ? String(item.usrId).trim().slice(0, 50) : null,
     });
   }
-  if (porPosId.size) {
-    await UsuarioMachinePay.bulkCreate([...porPosId.values()]);
+  if (porChave.size) {
+    await UsuarioMachinePay.bulkCreate([...porChave.values()]);
   }
 }
 
