@@ -8,6 +8,7 @@ import Movimentacao from "./Movimentacao.js";
 import MovimentacaoProduto from "./MovimentacaoProduto.js";
 import LogAtividade from "./LogAtividade.js";
 import UsuarioLoja from "./UsuarioLoja.js";
+import UsuarioMachinePay from "./UsuarioMachinePay.js";
 import EstoqueLoja from "./EstoqueLoja.js";
 import MovimentacaoEstoqueLoja from "./MovimentacaoEstoqueLoja.js";
 import MovimentacaoEstoqueLojaProduto from "./MovimentacaoEstoqueLojaProduto.js";
@@ -128,6 +129,13 @@ Usuario.hasMany(UsuarioLoja, {
 Loja.hasMany(UsuarioLoja, { foreignKey: "lojaId", as: "permissoesUsuarios" });
 UsuarioLoja.belongsTo(Usuario, { foreignKey: "usuarioId" });
 UsuarioLoja.belongsTo(Loja, { foreignKey: "lojaId" });
+
+// Usuário SUPORTE -> leitores Machine Pay liberados
+Usuario.hasMany(UsuarioMachinePay, {
+  foreignKey: "usuarioId",
+  as: "machinePayPermitidos",
+});
+UsuarioMachinePay.belongsTo(Usuario, { foreignKey: "usuarioId" });
 
 // Loja <-> Produtos (Estoque - many-to-many)
 Loja.belongsToMany(Produto, {
@@ -473,6 +481,7 @@ export {
   MovimentacaoProduto,
   LogAtividade,
   UsuarioLoja,
+  UsuarioMachinePay,
   EstoqueLoja,
   MovimentacaoEstoqueLoja,
   MovimentacaoEstoqueLojaProduto,

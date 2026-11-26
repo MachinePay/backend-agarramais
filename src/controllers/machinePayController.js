@@ -31,7 +31,7 @@ const formatarDataHoraBrasilia = (data) =>
     .format(data)
     .replace(" ", "T");
 
-const montarPeriodoUltimas24h = () => {
+export const montarPeriodoUltimas24h = () => {
   const fim = new Date();
   const inicio = new Date(fim.getTime() - 24 * 60 * 60 * 1000);
 

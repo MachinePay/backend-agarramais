@@ -1,6 +1,49 @@
-import { Usuario, UsuarioLoja, Loja } from "../models/index.js";
+import {
+  Usuario,
+  UsuarioLoja,
+  UsuarioMachinePay,
+  Loja,
+} from "../models/index.js";
 import { Op } from "sequelize";
 import { ROLES, ROLES_COM_LOJAS } from "../constants/roles.js";
+
+// Cargo que recebe leitores Machine Pay liberados no cadastro.
+const ROLE_COM_MACHINE_PAY = "SUPORTE";
+
+const includePermissoes = [
+  {
+    model: UsuarioLoja,
+    as: "permissoesLojas",
+    include: [{ model: Loja, attributes: ["id", "nome"] }],
+  },
+  {
+    model: UsuarioMachinePay,
+    as: "machinePayPermitidos",
+    attributes: ["id", "posId", "nome", "usrId"],
+  },
+];
+
+// Troca os leitores Machine Pay liberados do usuário pela lista recebida
+// ([{ posId, nome, usrId }]). Cargos que não são SUPORTE ficam sem nenhum.
+async function salvarMachinePayPermitidos(usuarioId, role, lista) {
+  await UsuarioMachinePay.destroy({ where: { usuarioId } });
+  if (role !== ROLE_COM_MACHINE_PAY || !Array.isArray(lista)) return;
+
+  const porPosId = new Map();
+  for (const item of lista) {
+    const posId = String(item?.posId ?? "").trim();
+    if (!/^\d{1,50}$/.test(posId) || porPosId.has(posId)) continue;
+    porPosId.set(posId, {
+      usuarioId,
+      posId,
+      nome: item.nome ? String(item.nome).trim().slice(0, 255) : null,
+      usrId: item.usrId ? String(item.usrId).trim().slice(0, 50) : null,
+    });
+  }
+  if (porPosId.size) {
+    await UsuarioMachinePay.bulkCreate([...porPosId.values()]);
+  }
+}
 
 // Listar todos os usuários (apenas ADMIN)
 export const listarUsuarios = async (req, res) => {
@@ -25,18 +68,7 @@ export const listarUsuarios = async (req, res) => {
 
     const usuarios = await Usuario.findAll({
       where,
-      include: [
-        {
-          model: UsuarioLoja,
-          as: "permissoesLojas",
-          include: [
-            {
-              model: Loja,
-              attributes: ["id", "nome"],
-            },
-          ],
-        },
-      ],
+      include: includePermissoes,
       order: [["nome", "ASC"]],
     });
 
@@ -51,18 +83,7 @@ export const listarUsuarios = async (req, res) => {
 export const obterUsuario = async (req, res) => {
   try {
     const usuario = await Usuario.findByPk(req.params.id, {
-      include: [
-        {
-          model: UsuarioLoja,
-          as: "permissoesLojas",
-          include: [
-            {
-              model: Loja,
-              attributes: ["id", "nome"],
-            },
-          ],
-        },
-      ],
+      include: includePermissoes,
     });
 
     if (!usuario) {
@@ -79,7 +100,15 @@ export const obterUsuario = async (req, res) => {
 // Criar novo usuário (apenas ADMIN)
 export const criarUsuario = async (req, res) => {
   try {
-    const { nome, email, senha, telefone, role, lojasPermitidas } = req.body;
+    const {
+      nome,
+      email,
+      senha,
+      telefone,
+      role,
+      lojasPermitidas,
+      machinePayPermitidos,
+    } = req.body;
 
     if (!nome || !email || !senha) {
       return res
@@ -129,20 +158,11 @@ export const criarUsuario = async (req, res) => {
       await UsuarioLoja.bulkCreate(permissoes);
     }
 
+    await salvarMachinePayPermitidos(usuario.id, role, machinePayPermitidos);
+
     // Buscar usuário completo com permissões
     const usuarioCompleto = await Usuario.findByPk(usuario.id, {
-      include: [
-        {
-          model: UsuarioLoja,
-          as: "permissoesLojas",
-          include: [
-            {
-              model: Loja,
-              attributes: ["id", "nome"],
-            },
-          ],
-        },
-      ],
+      include: includePermissoes,
     });
 
     res.locals.entityId = usuario.id;
@@ -162,8 +182,16 @@ export const atualizarUsuario = async (req, res) => {
       return res.status(404).json({ error: "Usuário não encontrado" });
     }
 
-    const { nome, email, senha, telefone, role, ativo, lojasPermitidas } =
-      req.body;
+    const {
+      nome,
+      email,
+      senha,
+      telefone,
+      role,
+      ativo,
+      lojasPermitidas,
+      machinePayPermitidos,
+    } = req.body;
 
     // Verificar se novo email já existe em outro usuário
     if (email && email !== usuario.email) {
@@ -214,20 +242,19 @@ export const atualizarUsuario = async (req, res) => {
       }
     }
 
+    // Leitores Machine Pay: atualiza se vieram na requisição; se o cargo
+    // deixou de ser SUPORTE, remove os que existiam.
+    if (machinePayPermitidos !== undefined || usuario.role !== ROLE_COM_MACHINE_PAY) {
+      await salvarMachinePayPermitidos(
+        usuario.id,
+        usuario.role,
+        machinePayPermitidos,
+      );
+    }
+
     // Buscar usuário atualizado com permissões
     const usuarioAtualizado = await Usuario.findByPk(usuario.id, {
-      include: [
-        {
-          model: UsuarioLoja,
-          as: "permissoesLojas",
-          include: [
-            {
-              model: Loja,
-              attributes: ["id", "nome"],
-            },
-          ],
-        },
-      ],
+      include: includePermissoes,
     });
 
     res.json(usuarioAtualizado);
