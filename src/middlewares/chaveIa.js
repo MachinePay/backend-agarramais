@@ -7,8 +7,10 @@ import { Usuario } from "../models/index.js";
  * X-API-Key. Quem entra com ela vira o usuário "Integração IA" (ADMIN, criado
  * na primeira chamada, com senha aleatória: ninguém faz login com ele).
  *
- * Só leitura (GET): qualquer escrita com a chave é recusada.
- * Desativar o usuário "Integração IA" corta a chave.
+ * Acesso total, como um ADMIN: o Maestro faz o que o Gabriel e o Leo pedirem
+ * (as escritas só saem depois do "sim" deles, do lado da ia-central). Tudo
+ * fica no log de atividades em nome de "Integração IA". Desativar esse
+ * usuário corta a chave.
  */
 export const EMAIL_IA = "ia-central@integracao.agarramais";
 
@@ -20,8 +22,6 @@ export const chaveIaConfere = (req) => {
   const b = crypto.createHash("sha256").update(esperado).digest();
   return crypto.timingSafeEqual(a, b);
 };
-
-export const leituraIa = (req) => ["GET", "HEAD", "OPTIONS"].includes(req.method);
 
 let cache = null;
 export const usuarioIa = async () => {

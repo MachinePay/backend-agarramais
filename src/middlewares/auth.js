@@ -2,14 +2,13 @@ import jwt from "jsonwebtoken";
 import { Usuario } from "../models/index.js";
 import LogAtividade from "../models/LogAtividade.js";
 import { ehGestao } from "../constants/roles.js";
-import { chaveIaConfere, leituraIa, usuarioIa } from "./chaveIa.js";
+import { chaveIaConfere, usuarioIa } from "./chaveIa.js";
 
 // US01 - Middleware de Autenticação
 export const autenticar = async (req, res, next) => {
   try {
     if (req.headers["x-api-key"]) {
       if (!chaveIaConfere(req)) return res.status(401).json({ error: "Chave inválida" });
-      if (!leituraIa(req)) return res.status(403).json({ error: "Chave da IA só lê." });
       const ia = await usuarioIa();
       if (!ia?.ativo) return res.status(401).json({ error: "Usuário Integração IA inativo" });
       req.usuario = ia;
