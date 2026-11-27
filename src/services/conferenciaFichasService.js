@@ -37,6 +37,19 @@ const janelaConferencia = (movimentacaoAnterior, movimentacao) => {
   return fim > inicio ? { inicio, fim } : null;
 };
 
+// Diferença pequena não vira alerta: a janela fecha quando o funcionário
+// salva, não quando ele contou, então ficha jogada ou prêmio que sai nesse
+// meio-tempo cai num período e é lançado no seguinte (dá +1/−1 alternado).
+// Exceção: se a placa contou 0 e o funcionário lançou algo, alerta sempre —
+// é o sinal de placa/sensor parado.
+const TOLERANCIA_FICHAS = 2;
+const TOLERANCIA_SAIDA = 1;
+
+const diferencaRelevante = (lancado, contado, tolerancia) => {
+  if (contado === 0 && lancado > 0) return true;
+  return Math.abs(lancado - contado) > tolerancia;
+};
+
 const descreverMaquina = (maquina) =>
   `Máquina: ${maquina.nome}${maquina.codigo ? ` (${maquina.codigo})` : ""} — CompactPay ${maquina.compactPayId}`;
 
@@ -67,7 +80,11 @@ export const conferirFichasMovimentacao = async ({
 
   const fichasMovimentacao = Number(movimentacao.fichas || 0);
   const fichasCompactPay = contagem.fichas;
-  if (fichasMovimentacao === fichasCompactPay) return null;
+  if (
+    !diferencaRelevante(fichasMovimentacao, fichasCompactPay, TOLERANCIA_FICHAS)
+  ) {
+    return null;
+  }
 
   const diferenca = fichasMovimentacao - fichasCompactPay;
   const sinal = diferenca > 0 ? "+" : "";
@@ -120,7 +137,11 @@ export const conferirSaidaMovimentacao = async ({
   });
 
   const saidasMovimentacao = Number(movimentacao.sairam || 0);
-  if (saidasMovimentacao === saidasCompactPay) return null;
+  if (
+    !diferencaRelevante(saidasMovimentacao, saidasCompactPay, TOLERANCIA_SAIDA)
+  ) {
+    return null;
+  }
 
   const diferenca = saidasMovimentacao - saidasCompactPay;
   const sinal = diferenca > 0 ? "+" : "";
