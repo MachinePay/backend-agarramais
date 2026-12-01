@@ -15,10 +15,11 @@ router.get(
   registroDinheiroController.consultarMachinePayTotal,
 );
 
-// POST /registro-dinheiro
-router.post("/", registroDinheiroController.criar);
+// POST /registro-dinheiro (registra e dispara o fechamento na Machine
+// Pay/CompactPay: só com login ou com a chave da IA Central)
+router.post("/", autenticar, registroDinheiroController.criar);
 
 // GET /registro-dinheiro
-router.get("/", registroDinheiroController.listar);
+router.get("/", autenticar, registroDinheiroController.listar);
 
 export default router;
