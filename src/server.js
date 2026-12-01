@@ -180,6 +180,14 @@ const startServer = async () => {
       });
       console.log("✅ Coluna de loja de teste adicionada às lojas!");
     }
+    if (!colunasLojas.blynk_device_id) {
+      const { DataTypes } = await import("sequelize");
+      await queryInterface.addColumn("lojas", "blynk_device_id", {
+        type: DataTypes.STRING(30),
+        allowNull: true,
+      });
+      console.log("✅ Coluna da trocadora Blynk adicionada às lojas!");
+    }
 
     // Criar admin padrão se não existir
     if (!colunasMaquinas.jogadas_boas_por_pelucia) {

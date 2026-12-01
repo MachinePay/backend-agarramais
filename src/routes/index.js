@@ -15,6 +15,7 @@ import veiculoRoutes from "./veiculo.routes.js";
 import alertasVeiculosRoutes from "./alertasVeiculos.routes.js";
 import movimentacaoVeiculoRoutes from "./movimentacaoVeiculo.routes.js";
 import registroDinheiroRoutes from "./registroDinheiro.routes.js";
+import blynkRoutes from "./blynk.routes.js";
 import gastoVariavelRoutes from "./gastoVariavel.routes.js";
 import gastoFixoLojaRoutes from "./gastoFixoLoja.routes.js";
 import manutencaoRoutes from "./manutencao.routes.js";
@@ -56,6 +57,7 @@ router.use("/alertas-veiculos", alertasVeiculosRoutes);
 router.use("/movimentacao-veiculos", movimentacaoVeiculoRoutes);
 
 router.use("/registro-dinheiro", registroDinheiroRoutes);
+router.use("/blynk", blynkRoutes);
 router.use("/graficos", graficosRoutes);
 router.use("/gastos-variaveis", gastoVariavelRoutes);
 router.use("/graficos", graficosRoutes);

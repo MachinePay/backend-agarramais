@@ -50,6 +50,13 @@ const Loja = sequelize.define(
       comment:
         "Loja de teste: não entra no Dashboard, Relatório de todas as lojas, Ranking de máquinas e Gráficos",
     },
+    blynkDeviceId: {
+      type: DataTypes.STRING(30),
+      allowNull: true,
+      field: "blynk_device_id",
+      comment:
+        "ID da trocadora de fichas da loja no Blynk (blynk.cloud). Vazio: casa pelo nome da loja",
+    },
   },
   {
     tableName: "lojas",

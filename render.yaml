@@ -30,6 +30,10 @@ services:
         sync: false
       - key: MACHINE_PAY_PASSWORD
         sync: false
+      - key: BLYNK_EMAIL
+        sync: false
+      - key: BLYNK_PASSWORD
+        sync: false
 
 databases:
   - name: agarra-mais-db
