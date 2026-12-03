@@ -3,10 +3,6 @@ import registroDinheiroController from "../controllers/registroDinheiroControlle
 import { autenticar, autorizarRole } from "../middlewares/auth.js";
 const router = express.Router();
 
-// Quem pode registrar/corrigir dinheiro (mesmos cargos que veem a página
-// Registrar Dinheiro no frontend).
-const podeGerenciarDinheiro = autorizarRole("ADMIN", "MACHINEPAY");
-
 router.get(
   "/machine-pay",
   autenticar,
@@ -26,11 +22,11 @@ router.post("/", autenticar, registroDinheiroController.criar);
 // GET /registro-dinheiro
 router.get("/", autenticar, registroDinheiroController.listar);
 
-// PUT /registro-dinheiro/:id (corrige valores e observações)
+// PUT /registro-dinheiro/:id (corrige valores e observações; só admin)
 router.put(
   "/:id",
   autenticar,
-  podeGerenciarDinheiro,
+  autorizarRole("ADMIN"),
   registroDinheiroController.atualizar,
 );
 
