@@ -28,6 +28,30 @@ async function getDashboardGraficos(req, res) {
 
     const registros = await RegistroDinheiro.findAll({ where });
 
+    // Gastos (fixo, variável, produtos) são calculados sozinhos em cada
+    // registro de total da loja. Se a loja foi lançada mais de uma vez no
+    // mesmo mês (ex.: uma vez só com dinheiro e outra só com cartão), somar
+    // tudo contaria o gasto em dobro. Igual ao Relatório: vale só o gasto do
+    // registro mais recente de cada loja/mês.
+    const mesDoRegistro = (reg) => {
+      const inicio = new Date(reg.inicio).getTime();
+      const fim = new Date(reg.fim).getTime();
+      const meio = new Date(Number.isNaN(fim) ? inicio : (inicio + fim) / 2);
+      return `${meio.getUTCFullYear()}-${meio.getUTCMonth() + 1}`;
+    };
+    const gastoMaisRecentePorLojaMes = {};
+    registros.forEach((reg) => {
+      if (!reg.registrarTotalLoja) return;
+      const chave = `${reg.lojaId}|${mesDoRegistro(reg)}`;
+      const atual = gastoMaisRecentePorLojaMes[chave];
+      if (!atual || new Date(reg.createdAt) > new Date(atual.createdAt)) {
+        gastoMaisRecentePorLojaMes[chave] = reg;
+      }
+    });
+    const idsQueContamGasto = new Set(
+      Object.values(gastoMaisRecentePorLojaMes).map((reg) => reg.id),
+    );
+
     // Agregação por loja
     const totaisPorLoja = {};
     registros.forEach((reg) => {
@@ -55,10 +79,14 @@ async function getDashboardGraficos(req, res) {
       t.cartaoPix          += Number(reg.valorCartaoPix || 0);
       t.cartaoPixLiquido   += Number(reg.valorCartaoPixLiquido || 0);
       t.taxaDeCartao       += Number(reg.taxaDeCartao || 0);
-      t.gastoFixo          += Number(reg.gastoFixoPeriodo || 0);
-      t.gastoVariavel      += Number(reg.gastoVariavelPeriodo || 0);
-      t.gastoProdutos      += Number(reg.gastoProdutosPeriodo || 0);
-      t.gastoTotal         += Number(reg.gastoTotalPeriodo || 0);
+      // Registro por máquina não tem gasto; registro de loja repetido no
+      // mesmo mês só conta o gasto do mais recente (ver acima).
+      if (!reg.registrarTotalLoja || idsQueContamGasto.has(reg.id)) {
+        t.gastoFixo        += Number(reg.gastoFixoPeriodo || 0);
+        t.gastoVariavel    += Number(reg.gastoVariavelPeriodo || 0);
+        t.gastoProdutos    += Number(reg.gastoProdutosPeriodo || 0);
+        t.gastoTotal       += Number(reg.gastoTotalPeriodo || 0);
+      }
       t.fichas             += Number(reg.fichas || 0);
       t.saidas             += Number(reg.saidas || 0);
 

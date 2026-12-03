@@ -16,8 +16,14 @@ router.get(
 );
 
 // POST /registro-dinheiro (registra e dispara o fechamento na Machine
-// Pay/CompactPay: só com login ou com a chave da IA Central)
-router.post("/", autenticar, registroDinheiroController.criar);
+// Pay/CompactPay). Só admin — a IA Central entra pela chave como o usuário
+// "Integração IA", que é ADMIN, então também pode.
+router.post(
+  "/",
+  autenticar,
+  autorizarRole("ADMIN"),
+  registroDinheiroController.criar,
+);
 
 // GET /registro-dinheiro
 router.get("/", autenticar, registroDinheiroController.listar);
