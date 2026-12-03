@@ -11,6 +11,7 @@ import {
   Produto,
   Loja,
   MachinePayColetaPendente,
+  Usuario,
 } from "../models/index.js";
 import {
   consultarFechamentoMachinePay,
@@ -731,6 +732,7 @@ const registroDinheiroController = {
           : 0,
         gastoTotalPeriodo: ehRegistroTotalLoja ? gastoTotalPeriodoFinal : 0,
         observacoes,
+        usuarioId: req.usuario?.id || null,
       };
 
       const transaction = await sequelize.transaction();
@@ -794,6 +796,7 @@ const registroDinheiroController = {
             "gastoProdutosPeriodo",
             "gastoTotalPeriodo",
             "observacoes",
+            "usuarioId",
           ],
           transaction,
         });
@@ -959,8 +962,33 @@ const registroDinheiroController = {
       const registros = await RegistroDinheiro.findAll({
         where,
         order: [["createdAt", "DESC"]],
+        raw: true,
       });
-      return res.json(registros);
+
+      // Nome de quem registrou/alterou (para o histórico)
+      const idsUsuarios = [
+        ...new Set(
+          registros.flatMap((r) => [r.usuarioId, r.alteradoPorId]).filter(Boolean),
+        ),
+      ];
+      const usuarios = idsUsuarios.length
+        ? await Usuario.findAll({
+            where: { id: idsUsuarios },
+            attributes: ["id", "nome"],
+            raw: true,
+          })
+        : [];
+      const nomePorId = Object.fromEntries(usuarios.map((u) => [u.id, u.nome]));
+
+      return res.json(
+        registros.map((r) => ({
+          ...r,
+          registradoPorNome: r.usuarioId ? nomePorId[r.usuarioId] || "Usuário removido" : null,
+          alteradoPorNome: r.alteradoPorId
+            ? nomePorId[r.alteradoPorId] || "Usuário removido"
+            : null,
+        })),
+      );
     } catch (err) {
       return res
         .status(500)
@@ -1026,6 +1054,7 @@ const registroDinheiroController = {
           observacoes === undefined
             ? registro.observacoes
             : String(observacoes || "").trim() || null,
+        alteradoPorId: req.usuario?.id || null,
       });
 
       return res.json(registro);

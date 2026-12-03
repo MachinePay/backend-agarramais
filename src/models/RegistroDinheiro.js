@@ -77,6 +77,18 @@ const RegistroDinheiro = sequelize.define(
       type: DataTypes.TEXT,
       allowNull: true,
     },
+    // Quem registrou (null nos registros antigos: não era gravado)
+    usuarioId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      field: "usuario_id",
+    },
+    // Quem fez a última alteração
+    alteradoPorId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      field: "alterado_por_id",
+    },
   },
   {
     tableName: "registro_dinheiro",

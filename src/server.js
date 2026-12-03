@@ -349,6 +349,14 @@ const startServer = async () => {
       );
     }
 
+    // Registro de dinheiro: quem registrou e quem alterou por último
+    // (os registros antigos ficam sem autor: isso nunca foi gravado).
+    await sequelize.query(`
+      ALTER TABLE registro_dinheiro
+        ADD COLUMN IF NOT EXISTS usuario_id UUID,
+        ADD COLUMN IF NOT EXISTS alterado_por_id UUID;
+    `);
+
     await sequelize.query(`
       ALTER TYPE "enum_usuarios_role" ADD VALUE IF NOT EXISTS 'MACHINEPAY';
     `);
