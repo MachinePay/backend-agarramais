@@ -967,6 +967,106 @@ const registroDinheiroController = {
         .json({ error: "Erro ao buscar registros", details: err.message });
     }
   },
+
+  // PUT /registro-dinheiro/:id
+  // Corrige só os valores e as observações. Loja, máquina e mês ficam
+  // travados: o fechamento na Machine Pay/CompactPay já foi feito para
+  // aquele período, então trocar isso exige excluir e registrar de novo.
+  async atualizar(req, res) {
+    try {
+      const registro = await RegistroDinheiro.findByPk(req.params.id);
+      if (!registro) {
+        return res.status(404).json({ error: "Registro não encontrado." });
+      }
+
+      const {
+        valorDinheiro,
+        valorCartaoPix,
+        percentualTaxaCartaoMedia,
+        observacoes,
+      } = req.body;
+
+      const valorDinheiroNumero =
+        valorDinheiro === undefined
+          ? Number(registro.valorDinheiro || 0)
+          : normalizarValorMonetario(valorDinheiro);
+      const valorCartaoPixNumero =
+        valorCartaoPix === undefined
+          ? Number(registro.valorCartaoPix || 0)
+          : normalizarValorMonetario(valorCartaoPix);
+      const percentualNumero = Math.max(
+        percentualTaxaCartaoMedia === undefined
+          ? Number(registro.percentualTaxaCartaoMedia || 0)
+          : normalizarValorMonetario(percentualTaxaCartaoMedia),
+        0,
+      );
+
+      if (valorDinheiroNumero < 0 || valorCartaoPixNumero < 0) {
+        return res
+          .status(400)
+          .json({ error: "Os valores não podem ser negativos." });
+      }
+
+      const taxaDeCartao = Number(
+        (valorCartaoPixNumero * (Math.min(percentualNumero, 100) / 100)).toFixed(
+          2,
+        ),
+      );
+      const valorCartaoPixLiquido = Number(
+        Math.max(valorCartaoPixNumero - taxaDeCartao, 0).toFixed(2),
+      );
+
+      await registro.update({
+        valorDinheiro: valorDinheiroNumero,
+        valorCartaoPix: valorCartaoPixNumero,
+        percentualTaxaCartaoMedia: percentualNumero,
+        taxaDeCartao,
+        valorCartaoPixLiquido,
+        observacoes:
+          observacoes === undefined
+            ? registro.observacoes
+            : String(observacoes || "").trim() || null,
+      });
+
+      return res.json(registro);
+    } catch (err) {
+      console.error("[RegistrarDinheiro] Erro ao atualizar:", err);
+      return res
+        .status(500)
+        .json({ error: "Erro ao atualizar registro", details: err.message });
+    }
+  },
+
+  // DELETE /registro-dinheiro/:id
+  // Apaga o registro e os gastos variáveis lançados junto com ele. O
+  // fechamento já feito na Machine Pay/CompactPay não é desfeito.
+  async excluir(req, res) {
+    const transaction = await sequelize.transaction();
+    try {
+      const registro = await RegistroDinheiro.findByPk(req.params.id, {
+        transaction,
+      });
+      if (!registro) {
+        await transaction.rollback();
+        return res.status(404).json({ error: "Registro não encontrado." });
+      }
+
+      const gastosRemovidos = await GastoVariavel.destroy({
+        where: { registroDinheiroId: registro.id },
+        transaction,
+      });
+      await registro.destroy({ transaction });
+      await transaction.commit();
+
+      return res.json({ ok: true, gastosVariaveisRemovidos: gastosRemovidos });
+    } catch (err) {
+      await transaction.rollback();
+      console.error("[RegistrarDinheiro] Erro ao excluir:", err);
+      return res
+        .status(500)
+        .json({ error: "Erro ao excluir registro", details: err.message });
+    }
+  },
 };
 
 export default registroDinheiroController;
