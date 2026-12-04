@@ -715,22 +715,46 @@ export const ALVOS_REINICIO = {
   noteiro: PINOS.resetNoteiro,
 };
 
-// Aperta o "Reiniciar" (Máquina, Hopper ou Noteiro) como no app e espera a
-// placa voltar a "PRONTA" (até `esperarMs`).
-export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 60000 }) => {
+// Reiniciar como no app (ensinado pelo Gabriel em 04/12): abre o cadeado
+// ("Editar Valores Operador", V49), SEGURA o "Reiniciar" até o display mostrar
+// "REINICIANDO" (no mínimo 3 s, no máximo 10 s), solta, fecha o cadeado e
+// espera a placa voltar a "PRONTA" (até `esperarMs`).
+export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 120000 }) => {
   const pino = ALVOS_REINICIO[alvo];
   if (!pino) throw new BlynkServiceError(`Reiniciar o quê? Use: ${Object.keys(ALVOS_REINICIO).join(", ")}.`, 400);
   const antes = statusTrocadora(await lerDatastreamsBlynk(deviceId));
-  await apertarBotao(deviceId, pino);
+  let viuReiniciando = false;
+  const inicioTrava = Date.now();
+  await escreverPinoBlynk(deviceId, PINOS.editarValoresOperador, 1);
+  try {
+    await confirmarPino(deviceId, PINOS.editarValoresOperador, 1, inicioTrava);
+    const segurouEm = Date.now();
+    await escreverPinoBlynk(deviceId, pino, 1);
+    try {
+      while (Date.now() - segurouEm < 10000) {
+        await esperar(700);
+        const lcd = String((await lerDatastreamsBlynk(deviceId).catch(() => ({})))[PINOS.status]?.valor || "");
+        if (/REINICI/i.test(lcd)) viuReiniciando = true;
+        if (viuReiniciando && Date.now() - segurouEm >= 3000) break;
+      }
+    } finally {
+      await escreverPinoBlynk(deviceId, pino, 0).catch(() => {});
+    }
+  } finally {
+    await escreverPinoBlynk(deviceId, PINOS.editarValoresOperador, 0).catch(() => {});
+  }
   const inicio = Date.now();
   let depois = antes;
-  await esperar(3000);
+  await esperar(5000);
   while (Date.now() - inicio < esperarMs) {
-    depois = statusTrocadora(await lerDatastreamsBlynk(deviceId).catch(() => ({})));
-    if (depois.pronta) break;
+    const pinos = await lerDatastreamsBlynk(deviceId).catch(() => ({}));
+    depois = statusTrocadora(pinos);
+    if (/REINICI/i.test(depois.lcd)) viuReiniciando = true;
+    if (depois.pronta && viuReiniciando) break;
+    if (depois.pronta && Date.now() - inicio > 20000) break; // ja estava/voltou pronta
     await esperar(3000);
   }
-  return { alvo, antes, depois, voltouPronta: depois.pronta };
+  return { alvo, antes, depois, viuReiniciando, voltouPronta: depois.pronta };
 };
 
 // Casa o nome da loja do sistema com o nome do dispositivo no Blynk
