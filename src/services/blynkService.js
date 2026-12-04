@@ -717,9 +717,13 @@ export const ALVOS_REINICIO = {
 
 // Reiniciar como no app (ensinado pelo Gabriel em 04/12): abre o cadeado
 // ("Editar Valores Operador", V49), SEGURA o "Reiniciar" até o display mostrar
-// "REINICIANDO" (no mínimo 3 s, no máximo 10 s), solta, fecha o cadeado e
-// espera a placa voltar a "PRONTA" (até `esperarMs`).
-export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 120000 }) => {
+// o reset (no mínimo 3 s, no máximo 10 s), solta, fecha o cadeado e espera a
+// placa voltar a "PRONTA". Testado no Tatuapé (04/12, ~3 min no total):
+//   "Reset geral executando..." -> "VMLynk SN-xxx | FW" -> "SETUP CONCLUÍDO!" ->
+//   "RESET: Ligando noteiro(s)" -> "RESET: Ligando computador PDV" ->
+//   "RESET: Inicializando PDV" (~1,5 min) -> "RESET: PDV pronto!" -> "PRONTA"
+const REINICIANDO = /REINICI|RESET|SETUP|VMLynk/i;
+export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 300000 }) => {
   const pino = ALVOS_REINICIO[alvo];
   if (!pino) throw new BlynkServiceError(`Reiniciar o quê? Use: ${Object.keys(ALVOS_REINICIO).join(", ")}.`, 400);
   const antes = statusTrocadora(await lerDatastreamsBlynk(deviceId));
@@ -734,7 +738,7 @@ export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", espe
       while (Date.now() - segurouEm < 10000) {
         await esperar(700);
         const lcd = String((await lerDatastreamsBlynk(deviceId).catch(() => ({})))[PINOS.status]?.valor || "");
-        if (/REINICI/i.test(lcd)) viuReiniciando = true;
+        if (REINICIANDO.test(lcd)) viuReiniciando = true;
         if (viuReiniciando && Date.now() - segurouEm >= 3000) break;
       }
     } finally {
@@ -749,7 +753,7 @@ export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", espe
   while (Date.now() - inicio < esperarMs) {
     const pinos = await lerDatastreamsBlynk(deviceId).catch(() => ({}));
     depois = statusTrocadora(pinos);
-    if (/REINICI/i.test(depois.lcd)) viuReiniciando = true;
+    if (REINICIANDO.test(depois.lcd)) viuReiniciando = true;
     if (depois.pronta && viuReiniciando) break;
     if (depois.pronta && Date.now() - inicio > 20000) break; // ja estava/voltou pronta
     await esperar(3000);
