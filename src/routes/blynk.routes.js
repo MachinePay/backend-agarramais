@@ -21,6 +21,18 @@ router.put(
   autorizarRole(...ROLES_GESTAO),
   blynkController.vincularTrocadora,
 );
+router.get(
+  "/lojas/:lojaId/ultimas-vendas",
+  autenticar,
+  autorizarRole(...ROLES_GESTAO),
+  blynkController.ultimasVendas,
+);
+router.post(
+  "/lojas/:lojaId/reiniciar",
+  autenticar,
+  autorizarRole("ADMIN"),
+  blynkController.reiniciar,
+);
 router.post(
   "/lojas/:lojaId/liberar-fichas",
   autenticar,

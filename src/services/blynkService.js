@@ -63,6 +63,13 @@ export const PINOS = {
   faturamentoTotalAnoPassado: 199,
   faturamentoTotalAno: 200,
   faturamentoTotalMes1: 201, // Jan..Dez = 201..212
+  terminal: 1, // "Terminal": a placa escreve os relatórios aqui, uma linha por mensagem
+  tipoRelatorio: 29, // 1 = Total Diário, 2 = Últimas Vendas (aba Fat do app)
+  resetGeral: 52, // botão "Reiniciar" Máquina
+  resetHopper: 53, // botão "Reiniciar" Hopper
+  resetNoteiro: 54, // botão "Reiniciar" Noteiro(s)
+  precoBotao1: 80, // V80..V83: preço dos 4 botões da tela, em centavos
+  textoBotao1: 101, // V101..V104: texto dos botões ("R$30 (10 Fichas)", "+2 Fichas Brinde")
 };
 
 // "Credito Rem_SP" vai até R$ 200 por envio.
@@ -585,6 +592,145 @@ export const liberarFichasBlynk = async ({ deviceId, quantidade }) => {
     fichasLiberadasDepois: numero(depois, PINOS.fichasLiberadasContador),
     status: depois[PINOS.status]?.valor ?? null,
   };
+};
+
+// ---------------------------------------------------------------- estado
+// A trocadora está funcionando quando o LCD (V0) diz "PRONTA: Aguardando
+// Venda". Qualquer outra coisa (ou offline) = travada/com problema.
+export const statusTrocadora = (pinos, dispositivo) => {
+  const lcd = String(pinos[PINOS.status]?.valor ?? "").trim();
+  const online = !dispositivo?.status || dispositivo.status === "ONLINE";
+  return {
+    lcd,
+    online,
+    pronta: online && /PRONTA/i.test(lcd),
+    hopperNivelPercentual: numero(pinos, PINOS.hopperNivel),
+    fichasLiberadasContador: numero(pinos, PINOS.fichasLiberadasContador),
+    atualizadoEm: pinos[PINOS.status]?.atualizadoEm || null,
+  };
+};
+
+// Pacotes vendidos na tela: preço (V80..V83, centavos) -> fichas do texto
+// (V101..V104: "R$30 (10 Fichas)", " R$60 (20 Fichas)  +2 Fichas Brinde").
+export const pacotesTrocadora = (pinos) => {
+  const pacotes = [];
+  for (let i = 0; i < 4; i += 1) {
+    const preco = numero(pinos, PINOS.precoBotao1 + i) / 100;
+    const texto = String(pinos[PINOS.textoBotao1 + i]?.valor ?? "");
+    const base = Number(texto.match(/(\d+)\s*Fichas?(?!\s*Brinde)/i)?.[1] || 0);
+    const brinde = Number(texto.match(/\+\s*(\d+)\s*Fichas?\s*Brinde/i)?.[1] || 0);
+    if (preco > 0) pacotes.push({ preco, fichas: base + brinde, texto: texto.trim() });
+  }
+  return pacotes;
+};
+
+// Quantas fichas a trocadora solta por um valor: o pacote com esse preço ou,
+// sem pacote, valor / preço da ficha.
+export const fichasPorValor = (pinos, valor) => {
+  const pacote = pacotesTrocadora(pinos).find((p) => Math.abs(p.preco - valor) < 0.01);
+  if (pacote?.fichas) return pacote.fichas;
+  const precoFicha = numero(pinos, PINOS.precoFicha) / 100;
+  return precoFicha > 0 ? Math.floor(valor / precoFicha) : 0;
+};
+
+// ---------------------------------------------------------------- vendas
+// "3/12 20:47:40, DEB, R$30.00, CARTÃO:**9889" / "4/12 02:45:51, PIX, R$6.00, IDENT.:**7205"
+const LINHA_VENDA =
+  /^\s*(\d{1,2})\/(\d{1,2})\s+(\d{1,2}):(\d{2}):(\d{2}),\s*([A-Z]+),\s*R\$\s*([\d.,]+),\s*(CART[ÃA]O|IDENT)\.?:\s*\**(\w+)/i;
+
+export const lerLinhaVenda = (linha, agora = new Date()) => {
+  const m = String(linha).match(LINHA_VENDA);
+  if (!m) return null;
+  const [, dia, mes, hh, mm, ss, tipo, valorTxt, idTipo, final] = m;
+  const { ano: anoAtual, mes: mesAtual } = (() => {
+    const p = new Intl.DateTimeFormat("en-CA", { timeZone: fuso, year: "numeric", month: "2-digit" })
+      .format(agora)
+      .split("-")
+      .map(Number);
+    return { ano: p[0], mes: p[1] };
+  })();
+  // a placa não manda o ano: venda de dezembro lida em janeiro é do ano passado
+  const ano = Number(mes) > mesAtual ? anoAtual - 1 : anoAtual;
+  const p2 = (n) => String(n).padStart(2, "0");
+  const data = new Date(`${ano}-${p2(mes)}-${p2(dia)}T${p2(hh)}:${mm}:${ss}-03:00`);
+  return {
+    quando: data.toISOString(),
+    dia: `${p2(dia)}/${p2(mes)}`,
+    hora: `${p2(hh)}:${mm}:${ss}`,
+    tipo: tipo.toUpperCase(), // DEB, CRE, PIX
+    valor: Number(valorTxt.replace(",", ".")),
+    meio: /CART/i.test(idTipo) ? "cartao" : "pix",
+    final: final, // cartão: 4 últimos dígitos; Pix: identificador
+    linha: String(linha).trim(),
+  };
+};
+
+// Pede "Últimas Vendas" como o app (aba Fat): V29 = 2 faz a placa escrever as
+// vendas no Terminal (V1), uma mensagem por linha, entre "clr" e "Deslize p/
+// baixo...". As linhas chegam em ~2 s pelo websocket (ler o pino depois só
+// mostra a última).
+export const ultimasVendasBlynk = async (deviceId) =>
+  comSessao(async (sessao) => {
+    const prefixo = `${Number(deviceId)}\0vw\0${PINOS.terminal}\0`;
+    const linhas = [];
+    let comecou = false;
+    let terminou;
+    const fim = new Promise((resolve) => {
+      terminou = resolve;
+    });
+    const ouvinte = (msg) => {
+      if (msg.comando !== COMANDO.HARDWARE || !msg.texto?.startsWith(prefixo)) return;
+      const texto = msg.texto.slice(prefixo.length);
+      if (texto === "clr") {
+        comecou = true;
+        linhas.length = 0;
+        return;
+      }
+      if (!comecou) return;
+      if (/Deslize p\/ baixo/i.test(texto)) return terminou();
+      for (const l of texto.split(/\r?\n/)) if (l.trim()) linhas.push(l.trim());
+    };
+    sessao.ouvintes.add(ouvinte);
+    try {
+      // a placa só reage quando o valor muda: zera e pede de novo
+      sessao.enviarSemResposta(COMANDO.HARDWARE, `${Number(deviceId)}\0vw\0${PINOS.tipoRelatorio}\0${0}`);
+      await esperar(600);
+      sessao.enviarSemResposta(COMANDO.HARDWARE, `${Number(deviceId)}\0vw\0${PINOS.tipoRelatorio}\0${2}`);
+      const timeout = esperar(12000).then(() => "timeout");
+      const r = await Promise.race([fim, timeout]);
+      if (r === "timeout" && !linhas.length) {
+        throw new BlynkServiceError("A trocadora não mandou as últimas vendas (está online?).", 504);
+      }
+    } finally {
+      sessao.ouvintes.delete(ouvinte);
+    }
+    const agora = new Date();
+    return linhas.map((l) => lerLinhaVenda(l, agora)).filter(Boolean);
+  });
+
+// ---------------------------------------------------------------- reiniciar
+export const ALVOS_REINICIO = {
+  maquina: PINOS.resetGeral,
+  hopper: PINOS.resetHopper,
+  noteiro: PINOS.resetNoteiro,
+};
+
+// Aperta o "Reiniciar" (Máquina, Hopper ou Noteiro) como no app e espera a
+// placa voltar a "PRONTA" (até `esperarMs`).
+export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 60000 }) => {
+  const pino = ALVOS_REINICIO[alvo];
+  if (!pino) throw new BlynkServiceError(`Reiniciar o quê? Use: ${Object.keys(ALVOS_REINICIO).join(", ")}.`, 400);
+  const antes = statusTrocadora(await lerDatastreamsBlynk(deviceId));
+  await apertarBotao(deviceId, pino);
+  const inicio = Date.now();
+  let depois = antes;
+  await esperar(3000);
+  while (Date.now() - inicio < esperarMs) {
+    depois = statusTrocadora(await lerDatastreamsBlynk(deviceId).catch(() => ({})));
+    if (depois.pronta) break;
+    await esperar(3000);
+  }
+  return { alvo, antes, depois, voltouPronta: depois.pronta };
 };
 
 // Casa o nome da loja do sistema com o nome do dispositivo no Blynk

@@ -1,7 +1,13 @@
 import { Loja, LogAtividade } from "../models/index.js";
 import {
+  ALVOS_REINICIO,
   BlynkServiceError,
   LIMITE_FICHAS_POR_ENVIO,
+  fichasPorValor,
+  pacotesTrocadora,
+  reiniciarTrocadoraBlynk,
+  statusTrocadora,
+  ultimasVendasBlynk,
   acharDispositivoPorNome,
   lerDatastreamsBlynk,
   liberarFichasBlynk,
@@ -155,6 +161,58 @@ const blynkController = {
       return res.json({ loja: { id: loja.id, nome: loja.nome }, trocadora: dispositivo });
     } catch (err) {
       return responderErro(res, err, "Vincular a trocadora");
+    }
+  },
+
+  // GET /blynk/lojas/:lojaId/ultimas-vendas: o mesmo que "i > Fat > Últimas
+  // Vendas" no app, mais o estado da trocadora (PRONTA = funcionando) e os
+  // pacotes (preço -> fichas) para saber quantas fichas cada venda soltaria.
+  async ultimasVendas(req, res) {
+    try {
+      const { loja, dispositivo } = await resolverTrocadora(req.params.lojaId);
+      const pinos = await lerDatastreamsBlynk(dispositivo.id);
+      const status = statusTrocadora(pinos, dispositivo);
+      const vendas = dispositivo.status && dispositivo.status !== "ONLINE"
+        ? []
+        : await ultimasVendasBlynk(dispositivo.id);
+      return res.json({
+        loja: { id: loja.id, nome: loja.nome },
+        trocadora: dispositivo,
+        status,
+        precoFicha: Number(pinos[84]?.valor ?? 0) / 100,
+        pacotes: pacotesTrocadora(pinos),
+        vendas: vendas.map((v) => ({ ...v, fichas: fichasPorValor(pinos, v.valor) })),
+      });
+    } catch (err) {
+      return responderErro(res, err, "Ler as últimas vendas da trocadora");
+    }
+  },
+
+  // POST /blynk/lojas/:lojaId/reiniciar { alvo: "maquina" | "hopper" | "noteiro", motivo }
+  async reiniciar(req, res) {
+    try {
+      const alvo = String(req.body?.alvo || "maquina").toLowerCase();
+      if (!ALVOS_REINICIO[alvo]) {
+        return res.status(400).json({ error: `alvo deve ser: ${Object.keys(ALVOS_REINICIO).join(", ")}` });
+      }
+      const motivo = String(req.body?.motivo || "").slice(0, 500) || null;
+      const { loja, dispositivo } = await resolverTrocadora(req.params.lojaId);
+      if (dispositivo.status && dispositivo.status !== "ONLINE") {
+        return res.status(409).json({ error: `A trocadora da loja ${loja.nome} está ${dispositivo.status}. Não dá para reiniciar remoto.` });
+      }
+      const resultado = await reiniciarTrocadoraBlynk({ deviceId: dispositivo.id, alvo });
+      await LogAtividade.create({
+        usuarioId: req.usuario?.id,
+        acao: "BLYNK_REINICIAR",
+        entidade: "Loja",
+        entidadeId: loja.id,
+        detalhes: { loja: loja.nome, trocadora: dispositivo.nome, deviceId: dispositivo.id, alvo, motivo, viaChaveIa: Boolean(req.viaChaveIa), resultado },
+        ipAddress: req.ip,
+        userAgent: req.get("user-agent"),
+      }).catch((err) => console.error("[Blynk] Erro ao gravar log:", err.message));
+      return res.json({ ok: true, loja: { id: loja.id, nome: loja.nome }, trocadora: dispositivo, ...resultado });
+    } catch (err) {
+      return responderErro(res, err, "Reiniciar a trocadora");
     }
   },
 
