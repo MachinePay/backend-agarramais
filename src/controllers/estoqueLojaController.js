@@ -433,44 +433,60 @@ export const deletarEstoqueLoja = async (req, res) => {
 };
 
 // Obter alertas de estoque baixo
+// Alertas de estoque baixo. Mínimo: o da loja ou, sem ele, o do produto.
+// Só gera alerta quando há mínimo definido e a quantidade chegou nele (sem
+// mínimo, estoque zerado não é alerta). Mais críticos primeiro.
+const montarAlertasEstoque = (estoques) =>
+  estoques
+    .map((est) => {
+      const minimo = Number(est.estoqueMinimo) > 0 ? Number(est.estoqueMinimo) : Number(est.produto?.estoqueMinimo) || 0;
+      return { est, minimo };
+    })
+    .filter(({ est, minimo }) => est.produto && minimo > 0 && Number(est.quantidade) <= minimo)
+    .map(({ est, minimo }) => ({
+      lojaId: est.lojaId,
+      lojaNome: est.loja?.nome || null,
+      produtoId: est.produtoId,
+      produto: { id: est.produto.id, nome: est.produto.nome, codigo: est.produto.codigo, emoji: est.produto.emoji },
+      quantidade: Number(est.quantidade),
+      estoqueMinimo: minimo,
+      loja: est.loja ? { id: est.loja.id, nome: est.loja.nome } : null,
+    }))
+    .sort((a, b) => a.quantidade / a.estoqueMinimo - b.quantidade / b.estoqueMinimo);
+
+const incluirAlerta = [
+  { model: Produto, as: "produto", attributes: ["id", "nome", "codigo", "emoji", "estoqueMinimo"] },
+  { model: Loja, as: "loja", attributes: ["id", "nome"] },
+];
+
 export const alertasEstoqueLoja = async (req, res) => {
   try {
-    const { lojaId } = req.params;
-
     const estoques = await EstoqueLoja.findAll({
-      where: { lojaId },
-      include: [
-        {
-          model: Produto,
-          as: "produto",
-          attributes: ["id", "nome", "codigo", "emoji"],
-        },
-        {
-          model: Loja,
-          as: "loja",
-          attributes: ["id", "nome"],
-        },
-      ],
+      where: { lojaId: req.params.lojaId, ativo: true },
+      include: incluirAlerta,
     });
-
-    // Filtrar produtos com estoque baixo
-    const alertas = estoques.filter((est) => {
-      const minimoDefinido =
-        est.estoqueMinimo || est.produto?.estoqueMinimo || 0;
-      return est.quantidade <= minimoDefinido;
-    });
-
-    res.json({
-      total: alertas.length,
-      alertas: alertas.map((a) => ({
-        produto: a.produto,
-        quantidade: a.quantidade,
-        estoqueMinimo: a.estoqueMinimo,
-        loja: a.loja,
-      })),
-    });
+    const alertas = montarAlertasEstoque(estoques);
+    res.json({ total: alertas.length, alertas });
   } catch (error) {
     console.error("Erro ao buscar alertas de estoque:", error);
+    res.status(500).json({ error: "Erro ao buscar alertas" });
+  }
+};
+
+// Alertas de todas as lojas ativas (sem as de teste) numa consulta só: o
+// Dashboard fazia uma requisição por loja
+export const alertasEstoqueTodasLojas = async (req, res) => {
+  try {
+    const estoques = await EstoqueLoja.findAll({
+      where: { ativo: true },
+      include: [
+        incluirAlerta[0],
+        { ...incluirAlerta[1], where: { ativo: true, teste: false }, required: true },
+      ],
+    });
+    res.json(montarAlertasEstoque(estoques));
+  } catch (error) {
+    console.error("Erro ao buscar alertas de estoque das lojas:", error);
     res.status(500).json({ error: "Erro ao buscar alertas" });
   }
 };
