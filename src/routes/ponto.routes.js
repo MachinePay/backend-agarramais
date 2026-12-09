@@ -17,6 +17,7 @@ router.post("/admin/batidas", ...admin, registrarLog("PONTO_LANCAR_BATIDA", "Reg
 router.put("/admin/batidas/:id", ...admin, registrarLog("PONTO_CORRIGIR_BATIDA", "RegistroPonto"), pontoController.corrigirBatida);
 router.delete("/admin/batidas/:id", ...admin, registrarLog("PONTO_REMOVER_BATIDA", "RegistroPonto"), pontoController.removerBatida);
 router.get("/admin/locais", ...admin, pontoController.listarLocais);
+router.get("/admin/resolver-link", ...admin, pontoController.resolverLinkMapa);
 router.post("/admin/locais", ...admin, pontoController.salvarLocal);
 router.put("/admin/locais/:id", ...admin, pontoController.salvarLocal);
 router.delete("/admin/locais/:id", ...admin, pontoController.desativarLocal);

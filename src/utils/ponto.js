@@ -81,6 +81,28 @@ export const localMaisProximo = (latitude, longitude, locais) => {
   return { ...melhor, dentro: melhor.distancia <= Number(melhor.local.raioMetros || 0) };
 };
 
+// Coordenadas dentro de um texto/link do Google Maps. Prioridade: o pino do
+// lugar (!3d-23.5!4d-46.6), depois ?q=/ll=, depois o centro da tela (@lat,lng)
+// e por fim "lat, lng" solto. null se não achar.
+export const extrairCoordenadas = (texto) => {
+  const conteudo = decodeURIComponent(String(texto || "").replace(/\+/g, " "));
+  const padroes = [
+    /!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/,
+    /[?&](?:q|query|ll|center|destination)=(-?\d+\.\d+)\s*,\s*(-?\d+\.\d+)/,
+    /@(-?\d+\.\d+),\s*(-?\d+\.\d+)/,
+    /(-?\d{1,2}\.\d{3,})\s*,\s*(-?\d{1,3}\.\d{3,})/,
+  ];
+  for (const padrao of padroes) {
+    const achou = conteudo.match(padrao);
+    if (achou) {
+      const latitude = Number(achou[1]);
+      const longitude = Number(achou[2]);
+      if (Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180) return { latitude, longitude };
+    }
+  }
+  return null;
+};
+
 // Quais batidas podem vir agora, dada a última batida válida
 export const proximasBatidas = (ultima, agora = new Date()) => {
   if (!ultima || ultima.tipo === "SAIDA") return ["ENTRADA"];

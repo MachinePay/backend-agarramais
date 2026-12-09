@@ -14,7 +14,15 @@ import {
   proximasBatidas,
   resumirDia,
   montarMes,
+  extrairCoordenadas,
 } from "../utils/ponto.js";
+
+// Domínios aceitos ao seguir um link de mapa (google.com, google.com.br,
+// maps.app.goo.gl, goo.gl...)
+const hostDoGoogleMaps = (host) =>
+  host === "goo.gl" ||
+  host.endsWith(".goo.gl") ||
+  /^([a-z0-9-]+\.)*google\.com(\.[a-z]{2})?$/.test(host);
 
 const DIA_VALIDO = /^\d{4}-\d{2}-\d{2}$/;
 const MES_VALIDO = /^\d{4}-\d{2}$/;
@@ -542,6 +550,51 @@ const pontoController = {
     } catch (error) {
       console.error("Erro ao salvar local de ponto:", error);
       res.status(500).json({ error: "Erro ao salvar o local" });
+    }
+  },
+
+  // Link do Google Maps -> coordenadas. Link curto (maps.app.goo.gl) não tem
+  // as coordenadas: segue os redirecionamentos aqui (o navegador não pode,
+  // por CORS). Só vai a domínios do Google, para não virar proxy aberto.
+  async resolverLinkMapa(req, res) {
+    try {
+      const texto = String(req.query.url || "").trim().slice(0, 2000);
+      const direto = extrairCoordenadas(texto);
+      if (direto) return res.json(direto);
+
+      let url;
+      try {
+        url = new URL(texto);
+      } catch {
+        return res.status(400).json({ error: "Cole o link do Google Maps ou “latitude, longitude”." });
+      }
+      for (let salto = 0; salto < 6; salto += 1) {
+        if (url.protocol !== "https:" || !hostDoGoogleMaps(url.hostname)) {
+          return res.status(400).json({ error: "Esse link não é do Google Maps." });
+        }
+        const resposta = await fetch(url, {
+          redirect: "manual",
+          signal: AbortSignal.timeout(8000),
+          headers: { "User-Agent": "Mozilla/5.0", "Accept-Language": "pt-BR" },
+        });
+        const destino = resposta.headers.get("location");
+        if (resposta.status >= 300 && resposta.status < 400 && destino) {
+          url = new URL(destino, url);
+          const achou = extrairCoordenadas(url.href);
+          if (achou) return res.json(achou);
+          continue;
+        }
+        // Página final: as coordenadas costumam vir no HTML
+        const achou = extrairCoordenadas(url.href) || extrairCoordenadas((await resposta.text()).slice(0, 500000));
+        if (achou) return res.json(achou);
+        break;
+      }
+      res.status(422).json({
+        error: "Não achei as coordenadas nesse link. No Maps, toque no pino da loja e copie as coordenadas (ex.: -23.55, -46.63).",
+      });
+    } catch (error) {
+      console.error("Erro ao ler link do mapa:", error);
+      res.status(422).json({ error: "Não consegui abrir esse link. Tente de novo ou cole as coordenadas." });
     }
   },
 
