@@ -34,6 +34,10 @@ export const criarAlertaMovimentacao = async (req, res) => {
 
 export const listarAlertasMovimentacao = async (req, res) => {
   try {
+    // Badge do menu: só o número (o menu pergunta a cada 30 s)
+    if (req.query.apenasContagem) {
+      return res.json({ pendentes: await AlertaMovimentacao.count({ where: { status: "PENDENTE" } }) });
+    }
     const alertas = await AlertaMovimentacao.findAll({
       where: { status: "PENDENTE" },
       include: [
