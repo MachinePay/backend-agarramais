@@ -390,6 +390,20 @@ const startServer = async () => {
       ALTER TABLE "usuarios" ALTER COLUMN "role" SET DEFAULT 'OPERADOR';
     `);
 
+    // Ponto: perfil GIRAKIDS (só bate ponto) e a jornada no cadastro do usuário
+    await sequelize.query(`
+      ALTER TYPE "enum_usuarios_role" ADD VALUE IF NOT EXISTS 'GIRAKIDS';
+    `);
+    await sequelize.query(`
+      ALTER TABLE "usuarios"
+        ADD COLUMN IF NOT EXISTS "jornada_diaria_minutos" INTEGER NOT NULL DEFAULT 480,
+        ADD COLUMN IF NOT EXISTS "almoco_minutos" INTEGER NOT NULL DEFAULT 60,
+        ADD COLUMN IF NOT EXISTS "dias_trabalho" JSONB NOT NULL DEFAULT '[1,2,3,4,5,6]'::jsonb,
+        ADD COLUMN IF NOT EXISTS "horario_entrada" VARCHAR(5),
+        ADD COLUMN IF NOT EXISTS "bate_ponto" BOOLEAN NOT NULL DEFAULT false,
+        ADD COLUMN IF NOT EXISTS "ponto_desde" DATE;
+    `);
+
     await sequelize.query(`
       ALTER TYPE "enum_movimentacoes_veiculos_tipo" ADD VALUE IF NOT EXISTS 'abastecimento';
     `);

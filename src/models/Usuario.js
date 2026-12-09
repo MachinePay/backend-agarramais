@@ -40,6 +40,45 @@ const Usuario = sequelize.define(
       type: DataTypes.BOOLEAN,
       defaultValue: true,
     },
+    // Bate ponto (qualquer perfil). O perfil GIRAKIDS sempre bate.
+    batePonto: {
+      type: DataTypes.BOOLEAN,
+      allowNull: false,
+      defaultValue: false,
+      field: "bate_ponto",
+    },
+    // Dia em que passou a bater ponto: antes dele não conta falta
+    pontoDesde: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+      field: "ponto_desde",
+    },
+    // Jornada combinada com o funcionário (para o ponto)
+    jornadaDiariaMinutos: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 480,
+      field: "jornada_diaria_minutos",
+    },
+    almocoMinutos: {
+      type: DataTypes.INTEGER,
+      allowNull: false,
+      defaultValue: 60,
+      field: "almoco_minutos",
+    },
+    // Dias da semana de trabalho (0 = domingo ... 6 = sábado)
+    diasTrabalho: {
+      type: DataTypes.JSONB,
+      allowNull: false,
+      defaultValue: [1, 2, 3, 4, 5, 6],
+      field: "dias_trabalho",
+    },
+    // "09:00": a partir dele (+ tolerância) aparece como atrasado
+    horarioEntrada: {
+      type: DataTypes.STRING(5),
+      allowNull: true,
+      field: "horario_entrada",
+    },
   },
   {
     tableName: "usuarios",

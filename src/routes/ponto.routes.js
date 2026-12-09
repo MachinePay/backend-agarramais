@@ -1,0 +1,24 @@
+import express from "express";
+import pontoController from "../controllers/pontoController.js";
+import { autenticar, autorizarRole, registrarLog } from "../middlewares/auth.js";
+
+const router = express.Router();
+
+// Funcionário (perfil GIRAKIDS)
+router.get("/meu", autenticar, pontoController.meu);
+router.post("/batidas", autenticar, pontoController.bater);
+
+// Administrador
+const admin = [autenticar, autorizarRole("ADMIN")];
+router.get("/admin/agora", ...admin, pontoController.agora);
+router.get("/admin/mes", ...admin, pontoController.mes);
+router.get("/admin/funcionarios/:id", ...admin, pontoController.funcionario);
+router.post("/admin/batidas", ...admin, registrarLog("PONTO_LANCAR_BATIDA", "RegistroPonto"), pontoController.adicionarBatida);
+router.put("/admin/batidas/:id", ...admin, registrarLog("PONTO_CORRIGIR_BATIDA", "RegistroPonto"), pontoController.corrigirBatida);
+router.delete("/admin/batidas/:id", ...admin, registrarLog("PONTO_REMOVER_BATIDA", "RegistroPonto"), pontoController.removerBatida);
+router.get("/admin/locais", ...admin, pontoController.listarLocais);
+router.post("/admin/locais", ...admin, pontoController.salvarLocal);
+router.put("/admin/locais/:id", ...admin, pontoController.salvarLocal);
+router.delete("/admin/locais/:id", ...admin, pontoController.desativarLocal);
+
+export default router;

@@ -1,8 +1,16 @@
 import jwt from "jsonwebtoken";
 import { Usuario } from "../models/index.js";
 import LogAtividade from "../models/LogAtividade.js";
-import { ehGestao } from "../constants/roles.js";
+import { ehGestao, ROLE_PONTO } from "../constants/roles.js";
 import { chaveIaConfere, usuarioIa } from "./chaveIa.js";
+
+const ROTAS_DO_PONTO = new Set([
+  "GET /api/auth/perfil",
+  "GET /api/ponto/meu",
+  "POST /api/ponto/batidas",
+]);
+const rotaLiberadaParaPonto = (req) =>
+  ROTAS_DO_PONTO.has(`${req.method} ${req.originalUrl.split("?")[0].replace(/\/+$/, "")}`);
 
 // US01 - Middleware de Autenticação
 export const autenticar = async (req, res, next) => {
@@ -29,6 +37,12 @@ export const autenticar = async (req, res, next) => {
       return res
         .status(401)
         .json({ error: "Usuário não encontrado ou inativo" });
+    }
+
+    // Perfil GIRAKIDS só bate ponto: qualquer outra rota é recusada aqui,
+    // mesmo as que só pedem login
+    if (usuario.role === ROLE_PONTO && !rotaLiberadaParaPonto(req)) {
+      return res.status(403).json({ error: "Seu acesso é só para bater o ponto." });
     }
 
     req.usuario = usuario;

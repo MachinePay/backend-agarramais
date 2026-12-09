@@ -6,7 +6,8 @@ import {
   Maquina,
 } from "../models/index.js";
 import { Op } from "sequelize";
-import { ROLES, ROLES_COM_LOJAS } from "../constants/roles.js";
+import { ROLES, ROLES_COM_LOJAS, fazPonto } from "../constants/roles.js";
+import { diaEmBrasilia } from "../utils/ponto.js";
 import {
   SISTEMAS,
   idValido,
@@ -110,6 +111,50 @@ async function salvarMachinePayPermitidos(usuarioId, role, lista) {
   }
 }
 
+// Jornada do ponto (perfil GIRAKIDS) vinda do cadastro. Devolve só os campos
+// enviados, ou { erro } quando algum é inválido.
+// `atual`: o usuário antes da alteração (null ao criar). Quando ele passa a
+// bater ponto, grava o dia (antes disso não conta falta).
+function lerJornadaPonto(body, atual = null) {
+  const dados = {};
+  if (body.batePonto !== undefined) dados.batePonto = Boolean(body.batePonto);
+  const fariaPonto = atual ? fazPonto(atual) : false;
+  const vaiFazerPonto = fazPonto({
+    role: body.role ?? atual?.role,
+    batePonto: dados.batePonto ?? atual?.batePonto,
+  });
+  if (vaiFazerPonto && !fariaPonto) dados.pontoDesde = diaEmBrasilia();
+  if (body.jornadaDiariaMinutos !== undefined) {
+    const minutos = Math.round(Number(body.jornadaDiariaMinutos));
+    if (!Number.isFinite(minutos) || minutos < 60 || minutos > 720) {
+      return { erro: "As horas por dia precisam ficar entre 1h e 12h." };
+    }
+    dados.jornadaDiariaMinutos = minutos;
+  }
+  if (body.almocoMinutos !== undefined) {
+    const minutos = Math.round(Number(body.almocoMinutos));
+    if (!Number.isFinite(minutos) || minutos < 0 || minutos > 240) {
+      return { erro: "O almoço precisa ficar entre 0 e 4h." };
+    }
+    dados.almocoMinutos = minutos;
+  }
+  if (body.diasTrabalho !== undefined) {
+    const dias = Array.isArray(body.diasTrabalho)
+      ? [...new Set(body.diasTrabalho.map(Number))].filter((d) => Number.isInteger(d) && d >= 0 && d <= 6).sort()
+      : [];
+    if (!dias.length) return { erro: "Marque pelo menos um dia de trabalho." };
+    dados.diasTrabalho = dias;
+  }
+  if (body.horarioEntrada !== undefined) {
+    const horario = String(body.horarioEntrada || "").trim();
+    if (horario && !/^([01]\d|2[0-3]):[0-5]\d$/.test(horario)) {
+      return { erro: "Horário de entrada inválido." };
+    }
+    dados.horarioEntrada = horario || null;
+  }
+  return { dados };
+}
+
 // Listar todos os usuários (apenas ADMIN)
 export const listarUsuarios = async (req, res) => {
   try {
@@ -195,6 +240,9 @@ export const criarUsuario = async (req, res) => {
         .json({ error: `Cargo inválido. Use ${ROLES.join(", ")}` });
     }
 
+    const jornada = lerJornadaPonto(req.body);
+    if (jornada.erro) return res.status(400).json({ error: jornada.erro });
+
     // Criar usuário
     const usuario = await Usuario.create({
       nome,
@@ -202,6 +250,7 @@ export const criarUsuario = async (req, res) => {
       senha,
       telefone,
       role,
+      ...jornada.dados,
     });
 
     // Se for funcionário e tiver lojas permitidas, criar permissões
@@ -273,6 +322,9 @@ export const atualizarUsuario = async (req, res) => {
         .json({ error: `Cargo inválido. Use ${ROLES.join(", ")}` });
     }
 
+    const jornada = lerJornadaPonto(req.body, usuario);
+    if (jornada.erro) return res.status(400).json({ error: jornada.erro });
+
     // Atualizar dados básicos
     await usuario.update({
       nome: nome ?? usuario.nome,
@@ -281,6 +333,7 @@ export const atualizarUsuario = async (req, res) => {
       telefone: telefone ?? usuario.telefone,
       role: role ?? usuario.role,
       ativo: ativo ?? usuario.ativo,
+      ...jornada.dados,
     });
 
     // Se mudou para um cargo com lojas ou atualizou lojas permitidas

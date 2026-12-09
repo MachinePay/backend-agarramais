@@ -1,0 +1,562 @@
+import { Op } from "sequelize";
+import { RegistroPonto, LocalPonto, Usuario } from "../models/index.js";
+import { ROLE_PONTO, fazPonto } from "../constants/roles.js";
+import {
+  TIPOS_PONTO,
+  TOLERANCIA_MIN,
+  SEGUNDOS_ENTRE_BATIDAS,
+  diaEmBrasilia,
+  momentoEmBrasilia,
+  somarDias,
+  configPonto,
+  ehDiaDeTrabalho,
+  localMaisProximo,
+  proximasBatidas,
+  resumirDia,
+  montarMes,
+} from "../utils/ponto.js";
+
+const DIA_VALIDO = /^\d{4}-\d{2}-\d{2}$/;
+const MES_VALIDO = /^\d{4}-\d{2}$/;
+const HORA_VALIDA = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const numero = (valor) => {
+  if (valor === null || valor === undefined || valor === "") return null;
+  const convertido = Number(valor);
+  return Number.isFinite(convertido) ? convertido : null;
+};
+
+const texto = (valor, max) => {
+  const limpo = String(valor ?? "").trim();
+  return limpo ? limpo.slice(0, max) : null;
+};
+
+const ATRIBUTOS_USUARIO = [
+  "id",
+  "nome",
+  "email",
+  "telefone",
+  "ativo",
+  "createdAt",
+  "jornadaDiariaMinutos",
+  "almocoMinutos",
+  "diasTrabalho",
+  "horarioEntrada",
+  "role",
+  "batePonto",
+  "pontoDesde",
+];
+
+const incluirDetalhes = [
+  { model: LocalPonto, as: "local", attributes: ["id", "nome", "raioMetros"] },
+  { model: Usuario, as: "criadoPor", attributes: ["id", "nome"] },
+  { model: Usuario, as: "removidaPor", attributes: ["id", "nome"] },
+];
+
+// DECIMAL vem como texto do Postgres
+const formatar = (registro) => {
+  const dados = registro.toJSON ? registro.toJSON() : registro;
+  return {
+    ...dados,
+    latitude: dados.latitude === null ? null : Number(dados.latitude),
+    longitude: dados.longitude === null ? null : Number(dados.longitude),
+  };
+};
+
+const formatarLocal = (local) => {
+  const dados = local.toJSON ? local.toJSON() : local;
+  return { ...dados, latitude: Number(dados.latitude), longitude: Number(dados.longitude) };
+};
+
+const locaisAtivos = async () =>
+  (await LocalPonto.findAll({ where: { ativo: true }, order: [["nome", "ASC"]] })).map(formatarLocal);
+
+const funcionariosDoPonto = (where = {}) =>
+  Usuario.findAll({
+    where: { ativo: true, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }], ...where },
+    attributes: ATRIBUTOS_USUARIO,
+    order: [["nome", "ASC"]],
+  });
+
+const ultimaBatidaValida = (usuarioId, transaction) =>
+  RegistroPonto.findOne({
+    where: { usuarioId, removida: false },
+    order: [["dataHora", "DESC"]],
+    transaction,
+  });
+
+// Batidas válidas de vários funcionários, por dia de referência
+const batidasEntre = async (usuarioIds, inicio, fim, { comRemovidas = false } = {}) =>
+  (
+    await RegistroPonto.findAll({
+      where: {
+        usuarioId: { [Op.in]: usuarioIds },
+        dataReferencia: { [Op.between]: [inicio, fim] },
+        ...(comRemovidas ? {} : { removida: false }),
+      },
+      include: incluirDetalhes,
+      order: [["dataHora", "ASC"]],
+    })
+  ).map(formatar);
+
+const agruparPorUsuario = (batidas) => {
+  const mapa = new Map();
+  for (const batida of batidas) {
+    if (!mapa.has(batida.usuarioId)) mapa.set(batida.usuarioId, []);
+    mapa.get(batida.usuarioId).push(batida);
+  }
+  return mapa;
+};
+
+// Situação do funcionário agora. status:
+// TRABALHANDO, ALMOCO, ENCERROU, PENDENTE (jornada esquecida aberta),
+// ATRASADO, AGUARDANDO (ainda não bateu) ou FOLGA
+const situacaoAgora = (usuario, batidas, agora = new Date()) => {
+  const config = configPonto(usuario);
+  const hoje = diaEmBrasilia(agora);
+  const ontem = somarDias(hoje, -1);
+  const doDia = (dia) => batidas.filter((b) => b.dataReferencia === dia);
+  const resumoOntem = resumirDia({ dia: ontem, batidas: doDia(ontem), config, agora });
+  // Jornada aberta desde ontem (virou a meia-noite trabalhando) conta como a atual
+  const dia =
+    resumoOntem.situacao === "EM_ANDAMENTO"
+      ? resumoOntem
+      : resumirDia({ dia: hoje, batidas: doDia(hoje), config, agora });
+  const ultima = dia.batidas[dia.batidas.length - 1] || null;
+
+  let status;
+  let atrasoMinutos = dia.atrasoMinutos;
+  if (dia.situacao === "EM_ANDAMENTO") status = ultima.tipo === "SAIDA_ALMOCO" ? "ALMOCO" : "TRABALHANDO";
+  else if (dia.situacao === "COMPLETO") status = "ENCERROU";
+  else if (dia.situacao === "INCOMPLETO") status = "PENDENTE";
+  else if (!ehDiaDeTrabalho(config, hoje)) status = "FOLGA";
+  else {
+    status = "AGUARDANDO";
+    if (config.horarioEntrada) {
+      const passou = Math.floor((agora - momentoEmBrasilia(hoje, config.horarioEntrada)) / 60000);
+      if (passou > TOLERANCIA_MIN) {
+        status = "ATRASADO";
+        atrasoMinutos = passou;
+      }
+    }
+  }
+
+  // Alertas do momento
+  const alertas = [];
+  if (status === "ALMOCO" && dia.almocoMinutos > config.almocoMinutos + TOLERANCIA_MIN) {
+    alertas.push(`Almoço passou ${dia.almocoMinutos - config.almocoMinutos} min do combinado`);
+  }
+  if (status === "TRABALHANDO" && dia.trabalhadoMinutos > config.jornadaMinutos + TOLERANCIA_MIN) {
+    alertas.push(`Passou ${dia.trabalhadoMinutos - config.jornadaMinutos} min da jornada`);
+  }
+  if (status === "ATRASADO") alertas.push(`Atrasado ${atrasoMinutos} min`);
+  if (status === "PENDENTE") alertas.push("Esqueceu de bater a saída");
+  for (const batida of dia.batidas) {
+    if (batida.foraDoLocal) alertas.push(`Bateu longe da loja (${batida.distanciaMetros} m)`);
+  }
+
+  return { config, status, dia, ultima, atrasoMinutos, alertas };
+};
+
+const usuarioPublico = (usuario) => {
+  const dados = usuario.toJSON ? usuario.toJSON() : { ...usuario };
+  delete dados.senha;
+  return dados;
+};
+
+const pontoController = {
+  // ---------- Funcionário ----------
+
+  // Tela de bater ponto: só a situação de agora e a próxima batida
+  async meu(req, res) {
+    try {
+      const usuario = req.usuario;
+      if (!fazPonto(usuario)) {
+        return res.status(403).json({ error: "O ponto não está ligado no seu cadastro. Fale com o administrador." });
+      }
+      const agora = new Date();
+      const hoje = diaEmBrasilia(agora);
+      const [ultima, batidas, locais] = await Promise.all([
+        ultimaBatidaValida(usuario.id),
+        batidasEntre([usuario.id], somarDias(hoje, -1), hoje),
+        LocalPonto.count({ where: { ativo: true } }),
+      ]);
+      const situacao = situacaoAgora(usuario, batidas, agora);
+      res.json({
+        usuario: { id: usuario.id, nome: usuario.nome },
+        status: situacao.status,
+        desde: situacao.ultima?.dataHora || null,
+        abertoDesde: situacao.dia.abertoDesde,
+        almocoDesde: situacao.dia.almocoDesde,
+        trabalhadoMinutos: situacao.dia.trabalhadoMinutos,
+        almocoMinutos: situacao.dia.almocoMinutos,
+        almocoCombinadoMinutos: situacao.config.almocoMinutos,
+        proximas: proximasBatidas(ultima, agora),
+        temLocais: locais > 0,
+        agora,
+      });
+    } catch (error) {
+      console.error("Erro ao carregar ponto:", error);
+      res.status(500).json({ error: "Erro ao carregar o ponto" });
+    }
+  },
+
+  // Bater o ponto. Hora e distância da loja são decididas aqui no servidor.
+  // Longe da loja: devolve 422 com precisaJustificativa e a distância; o
+  // celular pede o motivo e manda de novo com `justificativa`.
+  async bater(req, res) {
+    const usuario = req.usuario;
+    if (!fazPonto(usuario)) {
+      return res.status(403).json({ error: "O ponto não está ligado no seu cadastro. Fale com o administrador." });
+    }
+    const { tipo } = req.body;
+    const latitude = numero(req.body.latitude);
+    const longitude = numero(req.body.longitude);
+    const precisao = numero(req.body.precisao);
+    const justificativa = texto(req.body.justificativa, 500);
+
+    if (!TIPOS_PONTO.includes(tipo)) {
+      return res.status(400).json({ error: "Tipo de batida inválido." });
+    }
+    if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+      return res.status(400).json({
+        error: "Não foi possível ler sua localização. Libere a localização no celular e tente de novo.",
+      });
+    }
+
+    try {
+      const transaction = await RegistroPonto.sequelize.transaction();
+      try {
+        // Uma batida por vez por funcionário (dois toques ao mesmo tempo)
+        await RegistroPonto.sequelize.query("SELECT pg_advisory_xact_lock(hashtext(:chave))", {
+          replacements: { chave: `ponto_${usuario.id}` },
+          transaction,
+        });
+        const agora = new Date();
+        const ultima = await ultimaBatidaValida(usuario.id, transaction);
+        const permitidas = proximasBatidas(ultima, agora);
+        if (!permitidas.includes(tipo)) {
+          await transaction.rollback();
+          return res.status(409).json({
+            error: "Essa batida não é a próxima. A tela foi atualizada, confira e tente de novo.",
+            proximas: permitidas,
+          });
+        }
+        if (ultima && agora - new Date(ultima.dataHora) < SEGUNDOS_ENTRE_BATIDAS * 1000) {
+          await transaction.rollback();
+          return res.status(409).json({
+            error: "Você acabou de bater o ponto. Espere um minuto para a próxima batida.",
+          });
+        }
+
+        const proximo = localMaisProximo(latitude, longitude, await locaisAtivos());
+        if (!proximo.dentro && (!justificativa || justificativa.length < 5)) {
+          await transaction.rollback();
+          return res.status(422).json({
+            precisaJustificativa: true,
+            distanciaMetros: proximo.distancia,
+            local: proximo.local ? { id: proximo.local.id, nome: proximo.local.nome } : null,
+            error: "Você está longe da loja. Escreva o motivo para bater o ponto.",
+          });
+        }
+
+        const registro = await RegistroPonto.create(
+          {
+            usuarioId: usuario.id,
+            tipo,
+            dataHora: agora,
+            dataReferencia: tipo === "ENTRADA" ? diaEmBrasilia(agora) : ultima.dataReferencia,
+            latitude,
+            longitude,
+            precisaoMetros: precisao === null ? null : Math.round(precisao),
+            localPontoId: proximo.local?.id || null,
+            distanciaMetros: proximo.distancia,
+            foraDoLocal: !proximo.dentro,
+            justificativa: proximo.dentro ? null : justificativa,
+            origem: "FUNCIONARIO",
+            criadoPorId: usuario.id,
+            ip: String(req.headers["x-forwarded-for"] || req.ip || "").split(",")[0].trim().slice(0, 64),
+            dispositivo: String(req.headers["user-agent"] || "").slice(0, 255),
+          },
+          { transaction },
+        );
+        await transaction.commit();
+
+        const completo = await RegistroPonto.findByPk(registro.id, { include: incluirDetalhes });
+        res.status(201).json(formatar(completo));
+      } catch (error) {
+        if (!transaction.finished) await transaction.rollback();
+        throw error;
+      }
+    } catch (error) {
+      console.error("Erro ao bater ponto:", error);
+      res.status(500).json({ error: "Erro ao registrar o ponto" });
+    }
+  },
+
+  // ---------- Administrador ----------
+
+  // Agora: situação de cada funcionário, ao vivo
+  async agora(req, res) {
+    try {
+      const agora = new Date();
+      const hoje = diaEmBrasilia(agora);
+      const funcionarios = await funcionariosDoPonto();
+      const batidas = funcionarios.length
+        ? await batidasEntre(funcionarios.map((f) => f.id), somarDias(hoje, -1), hoje)
+        : [];
+      const porUsuario = agruparPorUsuario(batidas);
+      const lista = funcionarios.map((funcionario) => {
+        const s = situacaoAgora(funcionario, porUsuario.get(funcionario.id) || [], agora);
+        return {
+          usuario: usuarioPublico(funcionario),
+          status: s.status,
+          ultima: s.ultima,
+          batidas: s.dia.batidas,
+          dia: s.dia.dia,
+          trabalhadoMinutos: s.dia.trabalhadoMinutos,
+          almocoMinutos: s.dia.almocoMinutos,
+          abertoDesde: s.dia.abertoDesde,
+          almocoDesde: s.dia.almocoDesde,
+          atrasoMinutos: s.atrasoMinutos,
+          alertas: s.alertas,
+        };
+      });
+      res.json({ agora, hoje, funcionarios: lista });
+    } catch (error) {
+      console.error("Erro ao carregar painel do ponto:", error);
+      res.status(500).json({ error: "Erro ao carregar o painel do ponto" });
+    }
+  },
+
+  // Mês: totais de cada funcionário
+  async mes(req, res) {
+    try {
+      const agora = new Date();
+      const mes = MES_VALIDO.test(req.query.mes || "") ? req.query.mes : diaEmBrasilia(agora).slice(0, 7);
+      const funcionarios = await funcionariosDoPonto();
+      const inicio = `${mes}-01`;
+      const batidas = funcionarios.length
+        ? await batidasEntre(funcionarios.map((f) => f.id), inicio, somarDias(inicio, 31))
+        : [];
+      const porUsuario = agruparPorUsuario(batidas);
+      const linhas = funcionarios.map((funcionario) => {
+        const resultado = montarMes({
+          mes,
+          batidas: porUsuario.get(funcionario.id) || [],
+          config: configPonto(funcionario),
+          agora,
+        });
+        return { usuario: usuarioPublico(funcionario), totais: resultado.totais };
+      });
+      res.json({ mes, funcionarios: linhas });
+    } catch (error) {
+      console.error("Erro ao montar o mês do ponto:", error);
+      res.status(500).json({ error: "Erro ao montar o mês do ponto" });
+    }
+  },
+
+  // Espelho do mês de um funcionário, dia a dia (com as batidas removidas
+  // à parte, para o histórico)
+  async funcionario(req, res) {
+    try {
+      const agora = new Date();
+      const usuario = await Usuario.findOne({
+        where: { id: req.params.id, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] },
+        attributes: ATRIBUTOS_USUARIO,
+      });
+      if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
+      const mes = MES_VALIDO.test(req.query.mes || "") ? req.query.mes : diaEmBrasilia(agora).slice(0, 7);
+      const inicio = `${mes}-01`;
+      const todas = await batidasEntre([usuario.id], inicio, somarDias(inicio, 31), { comRemovidas: true });
+      const resultado = montarMes({
+        mes,
+        batidas: todas.filter((b) => !b.removida),
+        config: configPonto(usuario),
+        agora,
+      });
+      const removidas = todas.filter((b) => b.removida && b.dataReferencia.startsWith(mes));
+      res.json({ usuario: usuarioPublico(usuario), ...resultado, removidas });
+    } catch (error) {
+      console.error("Erro ao montar o espelho do ponto:", error);
+      res.status(500).json({ error: "Erro ao montar o espelho do ponto" });
+    }
+  },
+
+  // Lançar batida esquecida: { usuarioId, dia, hora, tipo, motivo }
+  async adicionarBatida(req, res) {
+    try {
+      const { usuarioId, dia, hora, tipo } = req.body;
+      const motivo = texto(req.body.motivo, 255);
+      if (!TIPOS_PONTO.includes(tipo)) return res.status(400).json({ error: "Tipo de batida inválido." });
+      if (!DIA_VALIDO.test(dia || "") || !HORA_VALIDA.test(hora || "")) {
+        return res.status(400).json({ error: "Informe o dia e a hora." });
+      }
+      if (!motivo || motivo.length < 3) return res.status(400).json({ error: "Escreva o motivo do ajuste." });
+      const usuario = await Usuario.findOne({ where: { id: usuarioId, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] } });
+      if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
+
+      let dataHora = momentoEmBrasilia(dia, hora);
+      // Saída/almoço antes da entrada do dia: foi depois da meia-noite
+      if (tipo !== "ENTRADA") {
+        const entrada = await RegistroPonto.findOne({
+          where: { usuarioId, dataReferencia: dia, tipo: "ENTRADA", removida: false },
+          order: [["dataHora", "ASC"]],
+        });
+        if (entrada && dataHora < new Date(entrada.dataHora)) dataHora = momentoEmBrasilia(somarDias(dia, 1), hora);
+      }
+      if (dataHora > new Date()) return res.status(400).json({ error: "Não dá para lançar batida no futuro." });
+
+      const registro = await RegistroPonto.create({
+        usuarioId,
+        tipo,
+        dataHora,
+        dataReferencia: dia,
+        origem: "AJUSTE",
+        criadoPorId: req.usuario.id,
+        motivoAjuste: motivo,
+      });
+      res.status(201).json(formatar(await RegistroPonto.findByPk(registro.id, { include: incluirDetalhes })));
+    } catch (error) {
+      console.error("Erro ao lançar batida:", error);
+      res.status(500).json({ error: "Erro ao lançar a batida" });
+    }
+  },
+
+  // Corrigir horário/tipo: a original fica removida no histórico e entra uma
+  // nova como ajuste. { hora, tipo?, motivo }
+  async corrigirBatida(req, res) {
+    try {
+      const original = await RegistroPonto.findByPk(req.params.id);
+      if (!original || original.removida) return res.status(404).json({ error: "Batida não encontrada" });
+      const motivo = texto(req.body.motivo, 255);
+      const tipo = req.body.tipo || original.tipo;
+      const { hora } = req.body;
+      if (!TIPOS_PONTO.includes(tipo)) return res.status(400).json({ error: "Tipo de batida inválido." });
+      if (!HORA_VALIDA.test(hora || "")) return res.status(400).json({ error: "Informe a hora." });
+      if (!motivo || motivo.length < 3) return res.status(400).json({ error: "Escreva o motivo do ajuste." });
+
+      // Mantém o mesmo dia do calendário da batida original
+      const diaOriginal = diaEmBrasilia(original.dataHora);
+      const dataHora = momentoEmBrasilia(diaOriginal, hora);
+      if (dataHora > new Date()) return res.status(400).json({ error: "Não dá para lançar batida no futuro." });
+
+      const transaction = await RegistroPonto.sequelize.transaction();
+      try {
+        await original.update(
+          {
+            removida: true,
+            removidaPorId: req.usuario.id,
+            removidaEm: new Date(),
+            motivoRemocao: `Corrigida: ${motivo}`.slice(0, 255),
+          },
+          { transaction },
+        );
+        const nova = await RegistroPonto.create(
+          {
+            usuarioId: original.usuarioId,
+            tipo,
+            dataHora,
+            dataReferencia: original.dataReferencia,
+            // Mantém onde foi batida de verdade
+            latitude: original.latitude,
+            longitude: original.longitude,
+            precisaoMetros: original.precisaoMetros,
+            localPontoId: original.localPontoId,
+            distanciaMetros: original.distanciaMetros,
+            foraDoLocal: original.foraDoLocal,
+            justificativa: original.justificativa,
+            origem: "AJUSTE",
+            criadoPorId: req.usuario.id,
+            motivoAjuste: motivo,
+          },
+          { transaction },
+        );
+        await transaction.commit();
+        res.json(formatar(await RegistroPonto.findByPk(nova.id, { include: incluirDetalhes })));
+      } catch (error) {
+        if (!transaction.finished) await transaction.rollback();
+        throw error;
+      }
+    } catch (error) {
+      console.error("Erro ao corrigir batida:", error);
+      res.status(500).json({ error: "Erro ao corrigir a batida" });
+    }
+  },
+
+  // Tirar a batida da conta (continua no histórico). { motivo }
+  async removerBatida(req, res) {
+    try {
+      const motivo = texto(req.body?.motivo, 255);
+      if (!motivo || motivo.length < 3) return res.status(400).json({ error: "Escreva o motivo." });
+      const registro = await RegistroPonto.findByPk(req.params.id);
+      if (!registro || registro.removida) return res.status(404).json({ error: "Batida não encontrada" });
+      await registro.update({
+        removida: true,
+        removidaPorId: req.usuario.id,
+        removidaEm: new Date(),
+        motivoRemocao: motivo,
+      });
+      res.json(formatar(await RegistroPonto.findByPk(registro.id, { include: incluirDetalhes })));
+    } catch (error) {
+      console.error("Erro ao remover batida:", error);
+      res.status(500).json({ error: "Erro ao remover a batida" });
+    }
+  },
+
+  // ---------- Locais (lojas) ----------
+
+  async listarLocais(req, res) {
+    try {
+      const locais = await LocalPonto.findAll({ order: [["ativo", "DESC"], ["nome", "ASC"]] });
+      res.json(locais.map(formatarLocal));
+    } catch (error) {
+      console.error("Erro ao listar locais de ponto:", error);
+      res.status(500).json({ error: "Erro ao listar os locais" });
+    }
+  },
+
+  async salvarLocal(req, res) {
+    try {
+      const nome = texto(req.body.nome, 100);
+      const latitude = numero(req.body.latitude);
+      const longitude = numero(req.body.longitude);
+      const raioMetros = Math.round(numero(req.body.raioMetros) ?? 150);
+      if (!nome) return res.status(400).json({ error: "Informe o nome do local." });
+      if (latitude === null || longitude === null || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+        return res.status(400).json({ error: "Informe a localização da loja." });
+      }
+      if (raioMetros < 20 || raioMetros > 5000) {
+        return res.status(400).json({ error: "O raio precisa ficar entre 20 e 5000 metros." });
+      }
+      const dados = { nome, latitude, longitude, raioMetros, ativo: req.body.ativo !== false };
+      let local;
+      if (req.params.id) {
+        local = await LocalPonto.findByPk(req.params.id);
+        if (!local) return res.status(404).json({ error: "Local não encontrado" });
+        await local.update(dados);
+      } else {
+        local = await LocalPonto.create(dados);
+      }
+      res.status(req.params.id ? 200 : 201).json(formatarLocal(local));
+    } catch (error) {
+      console.error("Erro ao salvar local de ponto:", error);
+      res.status(500).json({ error: "Erro ao salvar o local" });
+    }
+  },
+
+  // Batidas antigas apontam para o local: só desativa
+  async desativarLocal(req, res) {
+    try {
+      const local = await LocalPonto.findByPk(req.params.id);
+      if (!local) return res.status(404).json({ error: "Local não encontrado" });
+      await local.update({ ativo: false });
+      res.json(formatarLocal(local));
+    } catch (error) {
+      console.error("Erro ao desativar local de ponto:", error);
+      res.status(500).json({ error: "Erro ao desativar o local" });
+    }
+  },
+};
+
+export default pontoController;

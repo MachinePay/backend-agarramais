@@ -38,6 +38,8 @@ import PedidoNotaFiscal from "./PedidoNotaFiscal.js";
 import CreditoRemotoLink from "./CreditoRemotoLink.js";
 import CreditoRemotoEnvio from "./CreditoRemotoEnvio.js";
 import CorreiosPostagem from "./CorreiosPostagem.js";
+import LocalPonto from "./LocalPonto.js";
+import RegistroPonto from "./RegistroPonto.js";
 // Movimentação de Veículo -> Veículo e Usuário
 MovimentacaoVeiculo.belongsTo(Veiculo, {
   as: "veiculo",
@@ -472,7 +474,16 @@ CorreiosPostagem.belongsTo(Usuario, {
   as: "usuario",
 });
 
+// Ponto (perfil GIRAKIDS)
+RegistroPonto.belongsTo(Usuario, { foreignKey: "usuarioId", as: "usuario" });
+RegistroPonto.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor" });
+RegistroPonto.belongsTo(Usuario, { foreignKey: "removidaPorId", as: "removidaPor" });
+RegistroPonto.belongsTo(LocalPonto, { foreignKey: "localPontoId", as: "local" });
+Usuario.hasMany(RegistroPonto, { foreignKey: "usuarioId", as: "registrosPonto" });
+
 export {
+  LocalPonto,
+  RegistroPonto,
   Usuario,
   Loja,
   Maquina,

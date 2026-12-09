@@ -35,6 +35,7 @@ import calculoPedidoRoutes from "./calculoPedido.routes.js";
 import pedidoNotaFiscalRoutes from "./pedidoNotaFiscal.routes.js";
 import creditoRemotoRoutes from "./creditoRemoto.routes.js";
 import correiosRoutes from "./correios.routes.js";
+import pontoRoutes from "./ponto.routes.js";
 const router = express.Router();
 
 router.use("/auth", authRoutes);
@@ -79,5 +80,6 @@ router.use("/calculadora-pedidos", calculoPedidoRoutes);
 router.use("/pedidos-notas-fiscais", pedidoNotaFiscalRoutes);
 router.use("/credito-remoto", creditoRemotoRoutes);
 router.use("/correios", correiosRoutes);
+router.use("/ponto", pontoRoutes);
 
 export default router;

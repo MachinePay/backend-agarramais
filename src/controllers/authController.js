@@ -50,6 +50,7 @@ export const login = async (req, res) => {
         email: usuario.email,
         role: usuario.role,
         telefone: usuario.telefone,
+        batePonto: usuario.batePonto,
       },
     });
   } catch (error) {
