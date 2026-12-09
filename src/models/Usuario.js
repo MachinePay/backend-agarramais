@@ -79,6 +79,20 @@ const Usuario = sequelize.define(
       allowNull: true,
       field: "horario_entrada",
     },
+    // Exceções deste funcionário em como pagar cada tipo de dia (normal,
+    // sábado, domingo, feriado, folga). Categoria ausente = padrão da empresa.
+    regrasPonto: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      field: "regras_ponto",
+    },
+    // Valores só deste funcionário (valorHora, valorDiaria, valorAlmoco).
+    // Campo ausente = usa o valor padrão da empresa.
+    valoresPonto: {
+      type: DataTypes.JSONB,
+      allowNull: true,
+      field: "valores_ponto",
+    },
     // "18:00": com a entrada e o almoço, define as horas por dia
     horarioSaida: {
       type: DataTypes.STRING(5),

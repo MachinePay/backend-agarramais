@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
-import { RegistroPonto, LocalPonto, Usuario } from "../models/index.js";
+import { RegistroPonto, LocalPonto, Usuario, FeriadoPonto, ConfigPonto } from "../models/index.js";
+import { lerJornadaPonto } from "./usuarioController.js";
 import { ROLE_PONTO, fazPonto } from "../constants/roles.js";
 import {
   TIPOS_PONTO,
@@ -9,7 +10,12 @@ import {
   momentoEmBrasilia,
   somarDias,
   configPonto,
-  ehDiaDeTrabalho,
+  feriadosEntre,
+  feriadosNacionais,
+  limitesDoMes,
+  normalizarRegras,
+  normalizarExcecoesRegras,
+  normalizarValores,
   localMaisProximo,
   proximasBatidas,
   resumirDia,
@@ -54,6 +60,8 @@ const ATRIBUTOS_USUARIO = [
   "role",
   "batePonto",
   "pontoDesde",
+  "regrasPonto",
+  "valoresPonto",
 ];
 
 const incluirDetalhes = [
@@ -117,20 +125,31 @@ const agruparPorUsuario = (batidas) => {
   return mapa;
 };
 
+// Pagamento padrão da empresa: { regras, valores } (aba Pagamento)
+const carregarPagamentoGeral = async () => (await ConfigPonto.findByPk("pagamento"))?.valor || {};
+
+// Feriados (nacionais + cadastrados) entre dois dias: Map dia -> nome
+const carregarFeriados = async (inicio, fim) =>
+  feriadosEntre(
+    inicio,
+    fim,
+    await FeriadoPonto.findAll({ where: { data: { [Op.between]: [inicio, fim] } }, attributes: ["data", "nome"], raw: true }),
+  );
+
 // Situação do funcionário agora. status:
 // TRABALHANDO, ALMOCO, ENCERROU, PENDENTE (jornada esquecida aberta),
 // ATRASADO, AGUARDANDO (ainda não bateu) ou FOLGA
-const situacaoAgora = (usuario, batidas, agora = new Date()) => {
-  const config = configPonto(usuario);
+const situacaoAgora = (usuario, batidas, agora = new Date(), feriados = new Map(), geral = {}) => {
+  const config = configPonto(usuario, geral);
   const hoje = diaEmBrasilia(agora);
   const ontem = somarDias(hoje, -1);
   const doDia = (dia) => batidas.filter((b) => b.dataReferencia === dia);
-  const resumoOntem = resumirDia({ dia: ontem, batidas: doDia(ontem), config, agora });
+  const resumoOntem = resumirDia({ dia: ontem, batidas: doDia(ontem), config, agora, feriados });
   // Jornada aberta desde ontem (virou a meia-noite trabalhando) conta como a atual
   const dia =
     resumoOntem.situacao === "EM_ANDAMENTO"
       ? resumoOntem
-      : resumirDia({ dia: hoje, batidas: doDia(hoje), config, agora });
+      : resumirDia({ dia: hoje, batidas: doDia(hoje), config, agora, feriados });
   const ultima = dia.batidas[dia.batidas.length - 1] || null;
 
   let status;
@@ -138,7 +157,7 @@ const situacaoAgora = (usuario, batidas, agora = new Date()) => {
   if (dia.situacao === "EM_ANDAMENTO") status = ultima.tipo === "SAIDA_ALMOCO" ? "ALMOCO" : "TRABALHANDO";
   else if (dia.situacao === "COMPLETO") status = "ENCERROU";
   else if (dia.situacao === "INCOMPLETO") status = "PENDENTE";
-  else if (!ehDiaDeTrabalho(config, hoje)) status = "FOLGA";
+  else if (!dia.diaDeTrabalho) status = "FOLGA";
   else {
     status = "AGUARDANDO";
     if (config.horarioEntrada) {
@@ -155,7 +174,7 @@ const situacaoAgora = (usuario, batidas, agora = new Date()) => {
   if (status === "ALMOCO" && dia.almocoMinutos > config.almocoMinutos + TOLERANCIA_MIN) {
     alertas.push(`Almoço passou ${dia.almocoMinutos - config.almocoMinutos} min do combinado`);
   }
-  if (status === "TRABALHANDO" && dia.trabalhadoMinutos > config.jornadaMinutos + TOLERANCIA_MIN) {
+  if (status === "TRABALHANDO" && dia.diaDeTrabalho && dia.trabalhadoMinutos > config.jornadaMinutos + TOLERANCIA_MIN) {
     alertas.push(`Passou ${dia.trabalhadoMinutos - config.jornadaMinutos} min da jornada`);
   }
   if (status === "ATRASADO") alertas.push(`Atrasado ${atrasoMinutos} min`);
@@ -190,7 +209,13 @@ const pontoController = {
         batidasEntre([usuario.id], somarDias(hoje, -1), hoje),
         LocalPonto.count({ where: { ativo: true } }),
       ]);
-      const situacao = situacaoAgora(usuario, batidas, agora);
+      const situacao = situacaoAgora(
+        usuario,
+        batidas,
+        agora,
+        await carregarFeriados(somarDias(hoje, -1), hoje),
+        await carregarPagamentoGeral(),
+      );
       res.json({
         usuario: { id: usuario.id, nome: usuario.nome },
         status: situacao.status,
@@ -315,8 +340,10 @@ const pontoController = {
         ? await batidasEntre(funcionarios.map((f) => f.id), somarDias(hoje, -1), hoje)
         : [];
       const porUsuario = agruparPorUsuario(batidas);
+      const feriados = await carregarFeriados(somarDias(hoje, -1), hoje);
+      const geral = await carregarPagamentoGeral();
       const lista = funcionarios.map((funcionario) => {
-        const s = situacaoAgora(funcionario, porUsuario.get(funcionario.id) || [], agora);
+        const s = situacaoAgora(funcionario, porUsuario.get(funcionario.id) || [], agora, feriados, geral);
         return {
           usuario: usuarioPublico(funcionario),
           status: s.status,
@@ -349,12 +376,15 @@ const pontoController = {
         ? await batidasEntre(funcionarios.map((f) => f.id), inicio, somarDias(inicio, 31))
         : [];
       const porUsuario = agruparPorUsuario(batidas);
+      const feriados = await carregarFeriados(inicio, limitesDoMes(mes).fim);
+      const geral = await carregarPagamentoGeral();
       const linhas = funcionarios.map((funcionario) => {
         const resultado = montarMes({
           mes,
           batidas: porUsuario.get(funcionario.id) || [],
-          config: configPonto(funcionario),
+          config: configPonto(funcionario, geral),
           agora,
+          feriados,
         });
         return { usuario: usuarioPublico(funcionario), totais: resultado.totais };
       });
@@ -381,8 +411,9 @@ const pontoController = {
       const resultado = montarMes({
         mes,
         batidas: todas.filter((b) => !b.removida),
-        config: configPonto(usuario),
+        config: configPonto(usuario, await carregarPagamentoGeral()),
         agora,
+        feriados: await carregarFeriados(inicio, limitesDoMes(mes).fim),
       });
       const removidas = todas.filter((b) => b.removida && b.dataReferencia.startsWith(mes));
       res.json({ usuario: usuarioPublico(usuario), ...resultado, removidas });
@@ -510,6 +541,124 @@ const pontoController = {
     } catch (error) {
       console.error("Erro ao remover batida:", error);
       res.status(500).json({ error: "Erro ao remover a batida" });
+    }
+  },
+
+  // ---------- Pagamento (padrão da empresa e exceções por funcionário) ----------
+
+  // Padrão + cada funcionário com a jornada e as exceções dele
+  async pagamento(req, res) {
+    try {
+      const geral = await carregarPagamentoGeral();
+      const funcionarios = await funcionariosDoPonto();
+      res.json({
+        geral: { regras: normalizarRegras(geral.regras), valores: normalizarValores(geral.valores) },
+        funcionarios: funcionarios.map((f) => ({
+          usuario: usuarioPublico(f),
+          excecoes: {
+            regras: normalizarExcecoesRegras(f.regrasPonto),
+            valores: normalizarValores(f.valoresPonto, { parcial: true }),
+          },
+        })),
+      });
+    } catch (error) {
+      console.error("Erro ao carregar pagamento do ponto:", error);
+      res.status(500).json({ error: "Erro ao carregar a configuração de pagamento" });
+    }
+  },
+
+  // Salva o padrão. { regras, valores, todosIguais }: todosIguais apaga as
+  // exceções de todo mundo (todos passam a seguir o padrão).
+  async salvarPagamento(req, res) {
+    try {
+      const valor = { regras: normalizarRegras(req.body.regras), valores: normalizarValores(req.body.valores) };
+      const existente = await ConfigPonto.findByPk("pagamento");
+      if (existente) await existente.update({ valor });
+      else await ConfigPonto.create({ chave: "pagamento", valor });
+      let zerados = 0;
+      if (req.body.todosIguais === true) {
+        [zerados] = await Usuario.update(
+          { regrasPonto: null, valoresPonto: null },
+          { where: { [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] } },
+        );
+      }
+      res.json({ ...valor, zerados });
+    } catch (error) {
+      console.error("Erro ao salvar pagamento do ponto:", error);
+      res.status(500).json({ error: "Erro ao salvar a configuração de pagamento" });
+    }
+  },
+
+  // Tudo de um funcionário de uma vez: jornada (horários, dias, almoço) e
+  // exceções de pagamento ({ regras, valores } só com o que for diferente)
+  async salvarFuncionario(req, res) {
+    try {
+      const usuario = await Usuario.findOne({
+        where: { id: req.params.id, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] },
+      });
+      if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
+      const { regrasPonto, valoresPonto, batePonto, role, ...jornadaBody } = req.body;
+      const jornada = lerJornadaPonto(jornadaBody, usuario);
+      if (jornada.erro) return res.status(400).json({ error: jornada.erro });
+      const dados = { ...jornada.dados };
+      if (regrasPonto !== undefined) {
+        const excecoes = normalizarExcecoesRegras(regrasPonto);
+        dados.regrasPonto = Object.keys(excecoes).length ? excecoes : null;
+      }
+      if (valoresPonto !== undefined) {
+        const valores = normalizarValores(valoresPonto, { parcial: true });
+        dados.valoresPonto = Object.keys(valores).length ? valores : null;
+      }
+      await usuario.update(dados);
+      const atualizado = await Usuario.findByPk(usuario.id, { attributes: ATRIBUTOS_USUARIO });
+      res.json(usuarioPublico(atualizado));
+    } catch (error) {
+      console.error("Erro ao salvar funcionário do ponto:", error);
+      res.status(500).json({ error: "Erro ao salvar" });
+    }
+  },
+
+  // ---------- Feriados ----------
+
+  // Nacionais (calculados) e cadastrados do ano
+  async listarFeriados(req, res) {
+    try {
+      const ano = /^\d{4}$/.test(req.query.ano || "") ? Number(req.query.ano) : Number(diaEmBrasilia().slice(0, 4));
+      const locais = await FeriadoPonto.findAll({
+        where: { data: { [Op.between]: [`${ano}-01-01`, `${ano}-12-31`] } },
+        order: [["data", "ASC"]],
+      });
+      res.json({ ano, nacionais: feriadosNacionais(ano), locais });
+    } catch (error) {
+      console.error("Erro ao listar feriados:", error);
+      res.status(500).json({ error: "Erro ao listar os feriados" });
+    }
+  },
+
+  async salvarFeriado(req, res) {
+    try {
+      const nome = texto(req.body.nome, 100);
+      const { data } = req.body;
+      if (!DIA_VALIDO.test(data || "")) return res.status(400).json({ error: "Informe a data." });
+      if (!nome) return res.status(400).json({ error: "Informe o nome do feriado." });
+      const existente = await FeriadoPonto.findOne({ where: { data } });
+      const feriado = existente ? await existente.update({ nome }) : await FeriadoPonto.create({ data, nome });
+      res.status(existente ? 200 : 201).json(feriado);
+    } catch (error) {
+      console.error("Erro ao salvar feriado:", error);
+      res.status(500).json({ error: "Erro ao salvar o feriado" });
+    }
+  },
+
+  async removerFeriado(req, res) {
+    try {
+      const feriado = await FeriadoPonto.findByPk(req.params.id);
+      if (!feriado) return res.status(404).json({ error: "Feriado não encontrado" });
+      await feriado.destroy();
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Erro ao remover feriado:", error);
+      res.status(500).json({ error: "Erro ao remover o feriado" });
     }
   },
 

@@ -42,8 +42,135 @@ export const limitesDoMes = (mes) => {
 const minutosEntre = (inicio, fim) =>
   Math.max(0, Math.round((new Date(fim).getTime() - new Date(inicio).getTime()) / 60000));
 
+// ---------- Como pagar cada tipo de dia (por funcionário) ----------
+// tipo: HORA_EXTRA (com percentual), DIARIA (com valor) ou SALARIO (já está
+// no salário: o dia segue a escala normal / a hora a mais não é paga).
+// normal = horas além da jornada num dia normal de trabalho.
+export const CATEGORIAS_DIA = ["normal", "sabado", "domingo", "feriado", "folga"];
+export const TIPOS_PAGAMENTO = ["HORA_EXTRA", "DIARIA", "SALARIO"];
+export const REGRAS_PADRAO = {
+  normal: { tipo: "HORA_EXTRA", percentual: 50 },
+  sabado: { tipo: "SALARIO" },
+  domingo: { tipo: "SALARIO" },
+  feriado: { tipo: "HORA_EXTRA", percentual: 100 },
+  folga: { tipo: "HORA_EXTRA", percentual: 100 },
+};
+
+// Uma regra válida (ou null). DIARIA com valor 0 usa o valor padrão da diária.
+const normalizarRegra = (categoria, regra) => {
+  if (!regra || typeof regra !== "object" || !TIPOS_PAGAMENTO.includes(regra.tipo)) return null;
+  if (categoria === "normal" && regra.tipo === "DIARIA") return null;
+  if (regra.tipo === "HORA_EXTRA") {
+    const percentual = Math.round(Number(regra.percentual));
+    return {
+      tipo: "HORA_EXTRA",
+      percentual: Number.isFinite(percentual) ? Math.min(300, Math.max(0, percentual)) : categoria === "normal" ? 50 : 100,
+    };
+  }
+  if (regra.tipo === "DIARIA") {
+    const valor = Number(String(regra.valor ?? 0).replace(",", "."));
+    return { tipo: "DIARIA", valor: Number.isFinite(valor) && valor > 0 ? Number(valor.toFixed(2)) : 0 };
+  }
+  return { tipo: "SALARIO" };
+};
+
+// Regras completas: o que vier válido em `regras`, o resto de `base`
+export const normalizarRegras = (regras, base = REGRAS_PADRAO) =>
+  Object.fromEntries(CATEGORIAS_DIA.map((c) => [c, normalizarRegra(c, regras?.[c]) || base[c]]));
+
+// Só as exceções de um funcionário (categorias sem regra = segue o padrão)
+export const normalizarExcecoesRegras = (regras) =>
+  Object.fromEntries(
+    CATEGORIAS_DIA.map((c) => [c, normalizarRegra(c, regras?.[c])]).filter(([, regra]) => regra),
+  );
+
+// Valores em R$: hora (base da hora extra), diária e almoço por dia
+// trabalhado. `parcial`: campo vazio fica de fora (segue o padrão).
+export const CAMPOS_VALORES = ["valorHora", "valorDiaria", "valorAlmoco"];
+export const normalizarValores = (valores, { parcial = false } = {}) => {
+  const resultado = {};
+  for (const campo of CAMPOS_VALORES) {
+    const bruto = valores?.[campo];
+    if (bruto === null || bruto === undefined || bruto === "") {
+      if (!parcial) resultado[campo] = 0;
+      continue;
+    }
+    const numero = Number(String(bruto).replace(",", "."));
+    if (Number.isFinite(numero) && numero >= 0) resultado[campo] = Number(numero.toFixed(2));
+    else if (!parcial) resultado[campo] = 0;
+  }
+  return resultado;
+};
+
+// Pagamento de um funcionário: padrão da empresa (`geral`) + exceções dele
+export const configPagamento = (geral, usuario) => ({
+  regras: normalizarRegras(usuario?.regrasPonto, normalizarRegras(geral?.regras)),
+  valores: { ...normalizarValores(geral?.valores), ...normalizarValores(usuario?.valoresPonto, { parcial: true }) },
+});
+
+const reais = (valor) => `R$ ${Number(valor || 0).toFixed(2).replace(".", ",")}`;
+const ROTULO_CATEGORIA = { sabado: "Sábado", domingo: "Domingo", feriado: "Feriado", folga: "Folga" };
+const descreverRegra = (regra, valores) =>
+  regra.tipo === "HORA_EXTRA"
+    ? `hora extra ${regra.percentual}%`
+    : regra.tipo === "DIARIA"
+      ? `diária ${reais(regra.valor || valores?.valorDiaria)}`
+      : "já incluso no salário";
+
+// ---------- Feriados ----------
+// Domingo de Páscoa (Meeus/Jones/Butcher)
+const pascoa = (ano) => {
+  const a = ano % 19;
+  const b = Math.floor(ano / 100);
+  const c = ano % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const mes = Math.floor((h + l - 7 * m + 114) / 31);
+  const dia = ((h + l - 7 * m + 114) % 31) + 1;
+  return `${ano}-${String(mes).padStart(2, "0")}-${String(dia).padStart(2, "0")}`;
+};
+
+const FERIADOS_FIXOS = [
+  ["01-01", "Confraternização Universal"],
+  ["04-21", "Tiradentes"],
+  ["05-01", "Dia do Trabalho"],
+  ["09-07", "Independência"],
+  ["10-12", "Nossa Senhora Aparecida"],
+  ["11-02", "Finados"],
+  ["11-15", "Proclamação da República"],
+  ["11-20", "Consciência Negra"],
+  ["12-25", "Natal"],
+];
+
+// Feriados nacionais de um ano: [{ data, nome }]
+export const feriadosNacionais = (ano) =>
+  [
+    ...FERIADOS_FIXOS.map(([mesDia, nome]) => ({ data: `${ano}-${mesDia}`, nome })),
+    { data: somarDias(pascoa(ano), -2), nome: "Sexta-feira Santa" },
+  ].sort((a, b) => a.data.localeCompare(b.data));
+
+// Map dia -> nome dos feriados entre `inicio` e `fim`: nacionais + os
+// cadastrados (`locais`: [{ data, nome }])
+export const feriadosEntre = (inicio, fim, locais = []) => {
+  const mapa = new Map();
+  for (let ano = Number(inicio.slice(0, 4)); ano <= Number(fim.slice(0, 4)); ano += 1) {
+    for (const f of feriadosNacionais(ano)) mapa.set(f.data, f.nome);
+  }
+  for (const f of locais) mapa.set(f.data, f.nome || "Feriado");
+  for (const dia of [...mapa.keys()]) if (dia < inicio || dia > fim) mapa.delete(dia);
+  return mapa;
+};
+
 // Jornada do cadastro do funcionário
-export const configPonto = (usuario) => {
+// `geral`: configuração de pagamento da empresa (aba Pagamento do ponto)
+export const configPonto = (usuario, geral = {}) => {
   const dias = Array.isArray(usuario?.diasTrabalho)
     ? usuario.diasTrabalho.map(Number).filter((d) => d >= 0 && d <= 6)
     : DIAS_TRABALHO_PADRAO;
@@ -54,6 +181,7 @@ export const configPonto = (usuario) => {
     horarioEntrada: /^\d{2}:\d{2}$/.test(usuario?.horarioEntrada || "") ? usuario.horarioEntrada : null,
     // Dias antes de começar a bater ponto não contam como falta
     desde: usuario?.pontoDesde || (usuario?.createdAt ? diaEmBrasilia(usuario.createdAt) : null),
+    ...configPagamento(geral, usuario),
   };
 };
 
@@ -116,15 +244,31 @@ export const proximasBatidas = (ultima, agora = new Date()) => {
 const ABRE = new Set(["ENTRADA", "VOLTA_ALMOCO"]);
 const FECHA = new Set(["SAIDA_ALMOCO", "SAIDA"]);
 
+// Que tipo de dia é e qual regra de pagamento vale. Sábado, domingo e
+// feriado com "já no salário" seguem a escala (dia normal ou folga).
+export const categoriaDoDia = (config, dia, feriados = new Map()) => {
+  const feriadoNome = feriados.get(dia) || null;
+  const semana = diaDaSemana(dia);
+  const especial = feriadoNome ? "feriado" : semana === 6 ? "sabado" : semana === 0 ? "domingo" : null;
+  if (especial && config.regras[especial].tipo !== "SALARIO") {
+    return { categoria: especial, regra: config.regras[especial], feriadoNome };
+  }
+  const categoria = ehDiaDeTrabalho(config, dia) ? "normal" : "folga";
+  return { categoria, regra: config.regras[categoria], feriadoNome };
+};
+
 // Resumo de um dia de trabalho. `batidas`: as válidas do dia.
-// situacao: FUTURO, SEM_CADASTRO, FOLGA, AGUARDANDO (hoje, ainda não bateu),
-// FALTA, EM_ANDAMENTO, INCOMPLETO ou COMPLETO.
-// saldoMinutos: extra (+) ou débito (-) do dia fechado; null enquanto aberto
-// ou incompleto (precisa de ajuste).
-export const resumirDia = ({ dia, batidas, config, agora = new Date() }) => {
+// situacao: FUTURO, SEM_CADASTRO, FOLGA, FERIADO, AGUARDANDO (hoje, ainda
+// não bateu), FALTA, EM_ANDAMENTO, INCOMPLETO ou COMPLETO.
+// Pagamento do dia fechado: extraMinutos (com extraPercentual), diaria
+// (com valorDiaria) ou naoPagoMinutos (horas a mais já no salário).
+// saldoMinutos: extra (+) ou débito (-); null enquanto aberto/incompleto.
+export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados = new Map() }) => {
   const ordenadas = [...batidas].sort((a, b) => new Date(a.dataHora) - new Date(b.dataHora));
   const hoje = diaEmBrasilia(agora);
-  const diaDeTrabalho = ehDiaDeTrabalho(config, dia);
+  const { categoria, regra, feriadoNome } = categoriaDoDia(config, dia, feriados);
+  // Só o dia normal tem jornada a cumprir (falta e débito)
+  const diaDeTrabalho = categoria === "normal";
   const antesDoCadastro = Boolean(config.desde && dia < config.desde);
   const esperadoMinutos = diaDeTrabalho && !antesDoCadastro ? config.jornadaMinutos : 0;
 
@@ -158,7 +302,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date() }) => {
   const emAndamento = aberto && proximasBatidas(ultima, agora)[0] !== "ENTRADA";
   const incompleto = (aberto && !emAndamento) || foraDeOrdem;
 
-  // Em andamento: conta até agora (só pra mostrar; o saldo sai no fim do dia)
+  // Em andamento: conta até agora (só pra mostrar; o pagamento sai no fim)
   const trabalhadoMinutos =
     trabalhado + (emAndamento && abertoDesde ? minutosEntre(abertoDesde, agora) : 0);
   const almocoMinutos = almoco + (emAndamento && saidaAlmoco ? minutosEntre(saidaAlmoco, agora) : 0);
@@ -167,20 +311,47 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date() }) => {
   if (ordenadas.length === 0) {
     if (dia > hoje) situacao = "FUTURO";
     else if (antesDoCadastro) situacao = "SEM_CADASTRO";
-    else if (!diaDeTrabalho) situacao = "FOLGA";
+    else if (!diaDeTrabalho) situacao = categoria === "feriado" ? "FERIADO" : "FOLGA";
     else situacao = dia === hoje ? "AGUARDANDO" : "FALTA";
   } else if (emAndamento) situacao = "EM_ANDAMENTO";
   else if (incompleto) situacao = "INCOMPLETO";
   else situacao = "COMPLETO";
 
-  let saldoMinutos = null;
+  let extraMinutos = 0;
+  let extraPercentual = null;
+  let debitoMinutos = 0;
+  let naoPagoMinutos = 0;
+  let diaria = false;
+  let valorDiaria = 0;
   if (situacao === "COMPLETO") {
-    const diferenca = trabalhado - esperadoMinutos;
-    saldoMinutos = Math.abs(diferenca) <= TOLERANCIA_MIN && diaDeTrabalho ? 0 : diferenca;
-  } else if (situacao === "FALTA") saldoMinutos = -esperadoMinutos;
-  else if (situacao === "FOLGA" || situacao === "SEM_CADASTRO") saldoMinutos = 0;
+    if (diaDeTrabalho) {
+      const diferenca = trabalhado - esperadoMinutos;
+      if (diferenca > TOLERANCIA_MIN) {
+        if (regra.tipo === "HORA_EXTRA") {
+          extraMinutos = diferenca;
+          extraPercentual = regra.percentual;
+        } else naoPagoMinutos = diferenca;
+      } else if (diferenca < -TOLERANCIA_MIN) debitoMinutos = -diferenca;
+    } else if (regra.tipo === "HORA_EXTRA") {
+      // Sábado/domingo/feriado/folga pagos à parte: todas as horas são extra
+      extraMinutos = trabalhado;
+      extraPercentual = regra.percentual;
+    } else if (regra.tipo === "DIARIA") {
+      diaria = true;
+      valorDiaria = regra.valor || config.valores.valorDiaria || 0;
+    } else naoPagoMinutos = trabalhado;
+  } else if (situacao === "FALTA") debitoMinutos = esperadoMinutos;
 
-  // Atraso na entrada (dia de trabalho com horário de entrada no cadastro)
+  // Em R$: hora extra = horas x valor da hora x (1 + %); almoço por dia trabalhado
+  const valorExtra = extraMinutos
+    ? Number(((extraMinutos / 60) * (config.valores.valorHora || 0) * (1 + (extraPercentual || 0) / 100)).toFixed(2))
+    : 0;
+  const valorAlmoco = ordenadas.length ? config.valores.valorAlmoco || 0 : 0;
+
+  const fechado = ["COMPLETO", "FALTA", "FOLGA", "FERIADO", "SEM_CADASTRO"].includes(situacao);
+  const saldoMinutos = fechado ? extraMinutos - debitoMinutos : null;
+
+  // Atraso na entrada (dia normal com horário de entrada no cadastro)
   const primeiraEntrada = ordenadas.find((b) => b.tipo === "ENTRADA");
   let atrasoMinutos = 0;
   if (primeiraEntrada && diaDeTrabalho && config.horarioEntrada) {
@@ -205,17 +376,30 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date() }) => {
     avisos.push(`Almoço longo: ${almocoMinutos} min (combinado ${config.almocoMinutos})`);
   }
   if (foraDoLocal) avisos.push(`${foraDoLocal} batida(s) longe da loja`);
-  if (ordenadas.length && !diaDeTrabalho) avisos.push("Trabalhou na folga");
+  if (ordenadas.length && !diaDeTrabalho) {
+    avisos.push(`${ROTULO_CATEGORIA[categoria]}${feriadoNome ? ` (${feriadoNome})` : ""}: ${descreverRegra(regra, config.valores)}`);
+  }
+  if (naoPagoMinutos && diaDeTrabalho) avisos.push(`Passou ${naoPagoMinutos} min da jornada (já incluso no salário)`);
 
   return {
     dia,
     diaDaSemana: diaDaSemana(dia),
+    categoria,
+    feriadoNome,
     diaDeTrabalho,
     batidas: ordenadas,
     situacao,
     esperadoMinutos,
     trabalhadoMinutos,
     almocoMinutos,
+    extraMinutos,
+    extraPercentual,
+    debitoMinutos,
+    naoPagoMinutos,
+    diaria,
+    valorDiaria,
+    valorExtra,
+    valorAlmoco,
     saldoMinutos,
     atrasoMinutos,
     foraDoLocal,
@@ -228,7 +412,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date() }) => {
 };
 
 // Mês inteiro de um funcionário (dias futuros aparecem como FUTURO) e totais
-export const montarMes = ({ mes, batidas, config, agora = new Date() }) => {
+export const montarMes = ({ mes, batidas, config, agora = new Date(), feriados = new Map() }) => {
   const { inicio, fim } = limitesDoMes(mes);
   const porDia = new Map();
   for (const batida of batidas) {
@@ -238,16 +422,27 @@ export const montarMes = ({ mes, batidas, config, agora = new Date() }) => {
 
   const dias = [];
   for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
-    dias.push(resumirDia({ dia, batidas: porDia.get(dia) || [], config, agora }));
+    dias.push(resumirDia({ dia, batidas: porDia.get(dia) || [], config, agora, feriados }));
   }
 
   const soma = (fn) => dias.reduce((total, d) => total + fn(d), 0);
+  // Extras separadas por percentual: { "50": 200, "100": 480 }
+  const extrasPorPercentual = {};
+  for (const d of dias) {
+    if (d.extraMinutos) extrasPorPercentual[d.extraPercentual] = (extrasPorPercentual[d.extraPercentual] || 0) + d.extraMinutos;
+  }
   const totais = {
     trabalhadoMinutos: soma((d) => d.trabalhadoMinutos),
     previstoMesMinutos: soma((d) => d.esperadoMinutos),
     saldoMinutos: soma((d) => d.saldoMinutos || 0),
-    extraMinutos: soma((d) => Math.max(0, d.saldoMinutos || 0)),
-    debitoMinutos: soma((d) => Math.max(0, -(d.saldoMinutos || 0))),
+    extraMinutos: soma((d) => d.extraMinutos),
+    extrasPorPercentual,
+    debitoMinutos: soma((d) => d.debitoMinutos),
+    naoPagoMinutos: soma((d) => d.naoPagoMinutos),
+    diarias: soma((d) => (d.diaria ? 1 : 0)),
+    valorDiarias: Number(soma((d) => (d.diaria ? d.valorDiaria : 0)).toFixed(2)),
+    valorExtras: Number(soma((d) => d.valorExtra).toFixed(2)),
+    valorAlmocos: Number(soma((d) => d.valorAlmoco).toFixed(2)),
     diasTrabalhados: soma((d) => (d.batidas.length ? 1 : 0)),
     faltas: soma((d) => (d.situacao === "FALTA" ? 1 : 0)),
     pendencias: soma((d) => (d.situacao === "INCOMPLETO" ? 1 : 0)),
@@ -256,5 +451,6 @@ export const montarMes = ({ mes, batidas, config, agora = new Date() }) => {
     foraDoLocal: soma((d) => d.foraDoLocal),
     ajustes: soma((d) => d.ajustes),
   };
-  return { mes, inicio, fim, dias, totais };
+  totais.valorTotal = Number((totais.valorExtras + totais.valorDiarias + totais.valorAlmocos).toFixed(2));
+  return { mes, inicio, fim, dias, totais, regras: config.regras, valores: config.valores };
 };

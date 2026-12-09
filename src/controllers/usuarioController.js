@@ -7,7 +7,7 @@ import {
 } from "../models/index.js";
 import { Op } from "sequelize";
 import { ROLES, ROLES_COM_LOJAS, fazPonto } from "../constants/roles.js";
-import { diaEmBrasilia } from "../utils/ponto.js";
+import { diaEmBrasilia, normalizarExcecoesRegras, normalizarValores } from "../utils/ponto.js";
 import {
   SISTEMAS,
   idValido,
@@ -115,9 +115,11 @@ async function salvarMachinePayPermitidos(usuarioId, role, lista) {
 // enviados, ou { erro } quando algum é inválido.
 // `atual`: o usuário antes da alteração (null ao criar). Quando ele passa a
 // bater ponto, grava o dia (antes disso não conta falta).
-function lerJornadaPonto(body, atual = null) {
+export function lerJornadaPonto(body, atual = null) {
   const dados = {};
   if (body.batePonto !== undefined) dados.batePonto = Boolean(body.batePonto);
+  if (body.regrasPonto !== undefined) dados.regrasPonto = normalizarExcecoesRegras(body.regrasPonto);
+  if (body.valoresPonto !== undefined) dados.valoresPonto = normalizarValores(body.valoresPonto, { parcial: true });
   const fariaPonto = atual ? fazPonto(atual) : false;
   const vaiFazerPonto = fazPonto({
     role: body.role ?? atual?.role,

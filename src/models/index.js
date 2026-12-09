@@ -40,6 +40,8 @@ import CreditoRemotoEnvio from "./CreditoRemotoEnvio.js";
 import CorreiosPostagem from "./CorreiosPostagem.js";
 import LocalPonto from "./LocalPonto.js";
 import RegistroPonto from "./RegistroPonto.js";
+import FeriadoPonto from "./FeriadoPonto.js";
+import ConfigPonto from "./ConfigPonto.js";
 // Movimentação de Veículo -> Veículo e Usuário
 MovimentacaoVeiculo.belongsTo(Veiculo, {
   as: "veiculo",
@@ -482,6 +484,8 @@ RegistroPonto.belongsTo(LocalPonto, { foreignKey: "localPontoId", as: "local" })
 Usuario.hasMany(RegistroPonto, { foreignKey: "usuarioId", as: "registrosPonto" });
 
 export {
+  ConfigPonto,
+  FeriadoPonto,
   LocalPonto,
   RegistroPonto,
   Usuario,
