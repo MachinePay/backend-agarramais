@@ -403,6 +403,7 @@ const startServer = async () => {
         ADD COLUMN IF NOT EXISTS "horario_saida" VARCHAR(5),
         ADD COLUMN IF NOT EXISTS "regras_ponto" JSONB,
         ADD COLUMN IF NOT EXISTS "valores_ponto" JSONB,
+        ADD COLUMN IF NOT EXISTS "salario" NUMERIC(10,2),
         ADD COLUMN IF NOT EXISTS "bate_ponto" BOOLEAN NOT NULL DEFAULT false,
         ADD COLUMN IF NOT EXISTS "ponto_desde" DATE;
     `);

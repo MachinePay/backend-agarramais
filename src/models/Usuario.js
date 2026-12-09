@@ -93,6 +93,11 @@ const Usuario = sequelize.define(
       allowNull: true,
       field: "valores_ponto",
     },
+    // Salário mensal: base do valor da hora extra (salário / horas do mês)
+    salario: {
+      type: DataTypes.DECIMAL(10, 2),
+      allowNull: true,
+    },
     // "18:00": com a entrada e o almoço, define as horas por dia
     horarioSaida: {
       type: DataTypes.STRING(5),

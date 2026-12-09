@@ -84,9 +84,21 @@ export const normalizarExcecoesRegras = (regras) =>
     CATEGORIAS_DIA.map((c) => [c, normalizarRegra(c, regras?.[c])]).filter(([, regra]) => regra),
   );
 
-// Valores em R$: hora (base da hora extra), diária e almoço por dia
-// trabalhado. `parcial`: campo vazio fica de fora (segue o padrão).
-export const CAMPOS_VALORES = ["valorHora", "valorDiaria", "valorAlmoco"];
+// Valores em R$ da empresa/exceções: diária e almoço por dia trabalhado.
+// O valor da hora não é cadastrado: sai do salário de cada funcionário
+// (valorDaHora). `parcial`: campo vazio fica de fora (segue o padrão).
+export const CAMPOS_VALORES = ["valorDiaria", "valorAlmoco"];
+
+// Horas do mês (CLT): horas da semana x 5. Ex.: 44h/semana = 220h
+export const horasMensais = (jornadaMinutos, diasPorSemana) =>
+  Math.round((Number(jornadaMinutos) / 60) * Number(diasPorSemana) * 5);
+
+// Valor da hora = salário / horas do mês (0 sem salário)
+export const valorDaHora = (salario, jornadaMinutos, diasPorSemana) => {
+  const s = Number(salario);
+  const horas = horasMensais(jornadaMinutos, diasPorSemana);
+  return s > 0 && horas > 0 ? s / horas : 0;
+};
 export const normalizarValores = (valores, { parcial = false } = {}) => {
   const resultado = {};
   for (const campo of CAMPOS_VALORES) {
@@ -174,14 +186,24 @@ export const configPonto = (usuario, geral = {}) => {
   const dias = Array.isArray(usuario?.diasTrabalho)
     ? usuario.diasTrabalho.map(Number).filter((d) => d >= 0 && d <= 6)
     : DIAS_TRABALHO_PADRAO;
+  const jornadaMinutos = Number(usuario?.jornadaDiariaMinutos ?? 480);
+  const pagamento = configPagamento(geral, usuario);
+  const salario = Number(usuario?.salario) || 0;
+  // Hora extra é calculada em cima do salário
+  pagamento.valores = {
+    ...pagamento.valores,
+    salario,
+    horasMes: horasMensais(jornadaMinutos, dias.length),
+    valorHora: valorDaHora(salario, jornadaMinutos, dias.length),
+  };
   return {
-    jornadaMinutos: Number(usuario?.jornadaDiariaMinutos ?? 480),
+    jornadaMinutos,
     almocoMinutos: Number(usuario?.almocoMinutos ?? 60),
     diasTrabalho: dias,
     horarioEntrada: /^\d{2}:\d{2}$/.test(usuario?.horarioEntrada || "") ? usuario.horarioEntrada : null,
     // Dias antes de começar a bater ponto não contam como falta
     desde: usuario?.pontoDesde || (usuario?.createdAt ? diaEmBrasilia(usuario.createdAt) : null),
-    ...configPagamento(geral, usuario),
+    ...pagamento,
   };
 };
 

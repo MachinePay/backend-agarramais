@@ -62,6 +62,7 @@ const ATRIBUTOS_USUARIO = [
   "pontoDesde",
   "regrasPonto",
   "valoresPonto",
+  "salario",
 ];
 
 const incluirDetalhes = [

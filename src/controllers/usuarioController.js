@@ -154,6 +154,15 @@ export function lerJornadaPonto(body, atual = null) {
     }
     dados.horarioEntrada = horario || null;
   }
+  if (body.salario !== undefined) {
+    const bruto = String(body.salario ?? "").trim().replace(",", ".");
+    if (!bruto) dados.salario = null;
+    else {
+      const salario = Number(bruto);
+      if (!Number.isFinite(salario) || salario < 0) return { erro: "Salário inválido." };
+      dados.salario = Number(salario.toFixed(2));
+    }
+  }
   if (body.horarioSaida !== undefined) {
     const horario = String(body.horarioSaida || "").trim();
     if (horario && !/^([01]\d|2[0-3]):[0-5]\d$/.test(horario)) {
