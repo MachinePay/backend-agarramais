@@ -50,6 +50,7 @@ const ATRIBUTOS_USUARIO = [
   "almocoMinutos",
   "diasTrabalho",
   "horarioEntrada",
+  "horarioSaida",
   "role",
   "batePonto",
   "pontoDesde",

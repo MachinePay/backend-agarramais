@@ -79,6 +79,12 @@ const Usuario = sequelize.define(
       allowNull: true,
       field: "horario_entrada",
     },
+    // "18:00": com a entrada e o almoço, define as horas por dia
+    horarioSaida: {
+      type: DataTypes.STRING(5),
+      allowNull: true,
+      field: "horario_saida",
+    },
   },
   {
     tableName: "usuarios",

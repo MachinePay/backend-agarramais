@@ -152,6 +152,26 @@ function lerJornadaPonto(body, atual = null) {
     }
     dados.horarioEntrada = horario || null;
   }
+  if (body.horarioSaida !== undefined) {
+    const horario = String(body.horarioSaida || "").trim();
+    if (horario && !/^([01]\d|2[0-3]):[0-5]\d$/.test(horario)) {
+      return { erro: "Horário de saída inválido." };
+    }
+    dados.horarioSaida = horario || null;
+  }
+  // Entrada + saída: as horas por dia saem delas (menos o almoço). Saída
+  // menor que a entrada = vira a noite.
+  const entrada = dados.horarioEntrada ?? atual?.horarioEntrada;
+  const saida = dados.horarioSaida ?? atual?.horarioSaida;
+  if (entrada && saida && (dados.horarioEntrada !== undefined || dados.horarioSaida !== undefined || dados.almocoMinutos !== undefined)) {
+    const minutos = (h) => Number(h.slice(0, 2)) * 60 + Number(h.slice(3, 5));
+    const total = (minutos(saida) - minutos(entrada) + 24 * 60) % (24 * 60);
+    const jornada = total - (dados.almocoMinutos ?? atual?.almocoMinutos ?? 60);
+    if (jornada < 60 || jornada > 720) {
+      return { erro: "Entre a entrada e a saída (tirando o almoço) precisa dar entre 1h e 12h." };
+    }
+    dados.jornadaDiariaMinutos = jornada;
+  }
   return { dados };
 }
 

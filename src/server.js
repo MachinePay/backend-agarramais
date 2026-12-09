@@ -400,6 +400,7 @@ const startServer = async () => {
         ADD COLUMN IF NOT EXISTS "almoco_minutos" INTEGER NOT NULL DEFAULT 60,
         ADD COLUMN IF NOT EXISTS "dias_trabalho" JSONB NOT NULL DEFAULT '[1,2,3,4,5,6]'::jsonb,
         ADD COLUMN IF NOT EXISTS "horario_entrada" VARCHAR(5),
+        ADD COLUMN IF NOT EXISTS "horario_saida" VARCHAR(5),
         ADD COLUMN IF NOT EXISTS "bate_ponto" BOOLEAN NOT NULL DEFAULT false,
         ADD COLUMN IF NOT EXISTS "ponto_desde" DATE;
     `);
