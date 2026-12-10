@@ -7,6 +7,8 @@ import { ROLES_GESTAO } from "../constants/roles.js";
 // da IA Central (X-API-Key), que entra como ADMIN.
 const router = express.Router();
 
+// Tela Blynk · Trocadoras (painel com tudo de uma vez)
+router.get("/painel", autenticar, autorizarRole("ADMIN"), blynkController.painel);
 router.get("/dispositivos", autenticar, blynkController.listarDispositivos);
 router.get("/lojas/:lojaId/resumo", autenticar, blynkController.resumoLoja);
 router.get(
@@ -32,6 +34,12 @@ router.post(
   autenticar,
   autorizarRole("ADMIN"),
   blynkController.reiniciar,
+);
+router.get(
+  "/lojas/:lojaId/reinicio",
+  autenticar,
+  autorizarRole("ADMIN"),
+  blynkController.statusReinicio,
 );
 router.post(
   "/lojas/:lojaId/liberar-fichas",

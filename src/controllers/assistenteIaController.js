@@ -1,6 +1,7 @@
 import { Op } from "sequelize";
 import { Loja, Maquina, EstoqueLoja, Produto } from "../models/index.js";
 import { gerarRelatorioImpressaoPorLoja } from "./relatorioController.js";
+import { hojeBrasilia } from "../utils/dataBrasilia.js";
 
 const OPENAI_RESPONSES_URL = "https://api.openai.com/v1/responses";
 const MODELO_PADRAO = process.env.OPENAI_MODEL || "gpt-4.1-mini";
@@ -53,7 +54,7 @@ const formatarMoeda = (valor) =>
     currency: "BRL",
   });
 
-const hojeIso = () => new Date().toISOString().slice(0, 10);
+const hojeIso = () => hojeBrasilia();
 
 const isoLocal = (data) => {
   const ano = data.getFullYear();

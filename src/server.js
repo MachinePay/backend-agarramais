@@ -674,6 +674,15 @@ const iniciarLimpezaAutomatica = async () => {
 
   // Executar a cada 1 hora para verificar se é 3h da manhã
   setInterval(executarLimpeza, 60 * 60 * 1000); // 1 hora em ms
+
+  // Blynk: grava o dia de cada trocadora a cada 20 min (faturamento por dia
+  // na tela Blynk). Só com BLYNK_EMAIL/BLYNK_PASSWORD e fora do simulado.
+  const lerTrocadorasBlynk = () =>
+    import("./controllers/blynkController.js")
+      .then(({ registrarLeiturasBlynk }) => registrarLeiturasBlynk())
+      .catch((e) => console.error("[Blynk] leitura automática:", e.message));
+  setInterval(lerTrocadorasBlynk, 20 * 60 * 1000).unref();
+  setTimeout(lerTrocadorasBlynk, 60 * 1000).unref();
   console.log("⏰ Limpeza automática agendada para 3h da manhã (diariamente)");
 };
 

@@ -10,6 +10,7 @@ import {
 } from "../models/index.js";
 import { ROLES_MANUTENCAO, ehGestao } from "../constants/roles.js";
 import { analisarRepeticoes } from "../services/analiseManutencaoService.js";
+import { inicioDoDiaBrasilia, fimDoDiaBrasilia } from "../utils/dataBrasilia.js";
 
 const includeAdmin = [
   {
@@ -304,11 +305,11 @@ export const listarManutencoes = async (req, res) => {
         where.createdAt = {};
 
         if (dataInicio) {
-          where.createdAt[Op.gte] = new Date(`${dataInicio}T00:00:00.000Z`);
+          where.createdAt[Op.gte] = inicioDoDiaBrasilia(dataInicio);
         }
 
         if (dataFim) {
-          where.createdAt[Op.lte] = new Date(`${dataFim}T23:59:59.999Z`);
+          where.createdAt[Op.lte] = fimDoDiaBrasilia(dataFim);
         }
       }
 

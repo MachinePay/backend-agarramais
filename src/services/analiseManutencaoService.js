@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import { Manutencao, Maquina, Loja } from "../models/index.js";
+import { diaBrasilia } from "../utils/dataBrasilia.js";
 
 // Análise de manutenções repetidas: a IA (OpenAI, mesmo provedor da IAgarra)
 // agrupa manutenções que são o mesmo problema mesmo com títulos diferentes
@@ -71,7 +72,7 @@ const agruparComIa = async (manutencoes, dias) => {
   const linhas = manutencoes.map((m) =>
     [
       `id: ${m.id}`,
-      `data: ${new Date(m.createdAt).toISOString().slice(0, 10)}`,
+      `data: ${diaBrasilia(m.createdAt)}`,
       `loja: ${m.loja?.nome || "-"}`,
       `maquina: ${m.maquina?.nome || "-"}`,
       `status: ${m.status}`,

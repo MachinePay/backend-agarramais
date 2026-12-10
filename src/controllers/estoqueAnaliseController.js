@@ -12,6 +12,7 @@ import {
   Usuario,
 } from "../models/index.js";
 import { normalizarLogAtividade } from "./logAtividadeController.js";
+import { hojeBrasilia } from "../utils/dataBrasilia.js";
 
 const sameId = (a, b) => String(a ?? "") === String(b ?? "");
 const toNumber = (value) => {
@@ -311,7 +312,7 @@ export const analisarEstoqueLoja = async (req, res) => {
       loja,
       periodo: {
         dataInicio: dataInicio || null,
-        dataFim: dataFim || new Date().toISOString().slice(0, 10),
+        dataFim: dataFim || hojeBrasilia(),
       },
       totais: {
         estoqueInicial: produtosResumo.reduce((acc, item) => acc + item.estoqueInicial, 0),

@@ -1,5 +1,6 @@
 import { Op } from "sequelize";
 import { Sangria, Loja } from "../models/index.js";
+import { inicioDoDiaBrasilia, fimDoDiaBrasilia } from "../utils/dataBrasilia.js";
 
 const normalizarInteiroNaoNegativo = (valor) => {
   const numero = Number(valor ?? 0);
@@ -99,10 +100,10 @@ const sangriaController = {
 
       if (dataInicio || dataFim) {
         const inicio = dataInicio
-          ? new Date(`${dataInicio}T00:00:00.000Z`)
+          ? inicioDoDiaBrasilia(dataInicio)
           : new Date("1970-01-01T00:00:00.000Z");
         const fim = dataFim
-          ? new Date(`${dataFim}T23:59:59.999Z`)
+          ? fimDoDiaBrasilia(dataFim)
           : new Date();
 
         where.dataContagem = {

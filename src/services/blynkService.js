@@ -429,6 +429,17 @@ export const resumoMesBlynk = (pinos, { ano, mes }) => {
   return { ano, mes, cartaoPix, dinheiro, total: total || cartaoPix + dinheiro, origem };
 };
 
+// Os 12 meses do ano atual (Jan..Dez). Mês corrente vem do acumulado do mês;
+// meses que ainda não chegaram ficam null.
+export const mesesDoAnoBlynk = (pinos) => {
+  const atual = anoMesAtual();
+  return Array.from({ length: 12 }, (_, i) => {
+    const mes = i + 1;
+    if (mes > atual.mes) return { ano: atual.ano, mes, total: null, cartaoPix: null, dinheiro: null };
+    return resumoMesBlynk(pinos, { ano: atual.ano, mes });
+  });
+};
+
 export const resumoAtualBlynk = (pinos) => ({
   status: pinos[PINOS.status]?.valor ?? null,
   hopperNivelPercentual: numero(pinos, PINOS.hopperNivel),
@@ -453,6 +464,12 @@ export const resumoAtualBlynk = (pinos) => ({
     atual: numero(pinos, PINOS.creditoAtual),
     mes: numero(pinos, PINOS.creditoMes),
     ultimoMes: numero(pinos, PINOS.creditoUltimoMes),
+  },
+  fichasUltimoMes: numero(pinos, PINOS.fichasUltimoMes),
+  anoPassado: {
+    cartaoPix: numero(pinos, PINOS.faturamentoCartaoPixAnoPassado),
+    dinheiro: numero(pinos, PINOS.faturamentoDinheiroAnoPassado),
+    total: numero(pinos, PINOS.faturamentoTotalAnoPassado),
   },
   precoFicha: numero(pinos, PINOS.precoFicha) / 100,
   atualizadoEm: pinos[PINOS.totalDia]?.atualizadoEm || null,
@@ -723,7 +740,8 @@ export const ALVOS_REINICIO = {
 //   "RESET: Ligando noteiro(s)" -> "RESET: Ligando computador PDV" ->
 //   "RESET: Inicializando PDV" (~1,5 min) -> "RESET: PDV pronto!" -> "PRONTA"
 const REINICIANDO = /REINICI|RESET|SETUP|VMLynk/i;
-export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 300000 }) => {
+// onLcd(texto): chamado a cada leitura do display (a tela mostra a linha do tempo).
+export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", esperarMs = 300000, onLcd = () => {} }) => {
   const pino = ALVOS_REINICIO[alvo];
   if (!pino) throw new BlynkServiceError(`Reiniciar o quê? Use: ${Object.keys(ALVOS_REINICIO).join(", ")}.`, 400);
   const antes = statusTrocadora(await lerDatastreamsBlynk(deviceId));
@@ -738,6 +756,7 @@ export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", espe
       while (Date.now() - segurouEm < 10000) {
         await esperar(700);
         const lcd = String((await lerDatastreamsBlynk(deviceId).catch(() => ({})))[PINOS.status]?.valor || "");
+        if (lcd) onLcd(lcd);
         if (REINICIANDO.test(lcd)) viuReiniciando = true;
         if (viuReiniciando && Date.now() - segurouEm >= 3000) break;
       }
@@ -753,6 +772,7 @@ export const reiniciarTrocadoraBlynk = async ({ deviceId, alvo = "maquina", espe
   while (Date.now() - inicio < esperarMs) {
     const pinos = await lerDatastreamsBlynk(deviceId).catch(() => ({}));
     depois = statusTrocadora(pinos);
+    if (depois.lcd) onLcd(depois.lcd);
     if (REINICIANDO.test(depois.lcd)) viuReiniciando = true;
     if (depois.pronta && viuReiniciando) break;
     if (depois.pronta && Date.now() - inicio > 20000) break; // ja estava/voltou pronta

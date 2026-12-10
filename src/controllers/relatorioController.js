@@ -89,6 +89,7 @@ import {
   idsDescontoAutomatico,
 } from "../services/estoquePagamentosService.js";
 import { filtroLojaIdSemTeste } from "../utils/lojasTeste.js";
+import { diaBrasilia } from "../utils/dataBrasilia.js";
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const VALOR_FICHA_PADRAO_DEFAULT = 2.5;
@@ -510,7 +511,7 @@ export const dashboardRelatorio = async (req, res) => {
       const dataColeta = item.Movimentacao?.dataColeta;
       if (!dataColeta) return;
 
-      const chaveData = new Date(dataColeta).toISOString().slice(0, 10);
+      const chaveData = diaBrasilia(dataColeta);
       const qtd = Number(item.quantidadeSaiu || 0);
       const custoUnitarioProduto = Number(item.produto?.custoUnitario || 0);
       const custoUnitario =

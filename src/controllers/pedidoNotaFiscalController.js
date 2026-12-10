@@ -5,6 +5,7 @@ import {
   buscarNotasEmitidas,
   buscarFreteETransportadoraPorChave,
 } from "../services/nfemailService.js";
+import { hojeBrasilia } from "../utils/dataBrasilia.js";
 
 const camposEditaveis = [
   "clienteNome",
@@ -71,7 +72,7 @@ const pedidoNotaFiscalController = {
         where.dataPedido = {
           [Op.between]: [
             dataInicio || "1970-01-01",
-            dataFim || new Date().toISOString().slice(0, 10),
+            dataFim || hojeBrasilia(),
           ],
         };
       }

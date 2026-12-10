@@ -6,6 +6,7 @@ import {
   SuporteDevolucaoPendente,
   Usuario,
 } from "../models/index.js";
+import { inicioDoDiaBrasilia, fimDoDiaBrasilia } from "../utils/dataBrasilia.js";
 
 const CATEGORIAS_POR_TIPO = {
   SAIDA: ["VENDA", "TROCA"],
@@ -328,10 +329,10 @@ export const listarMovimentacoes = async (req, res) => {
     if (dataInicio || dataFim) {
       where.createdAt = {};
       if (dataInicio) {
-        where.createdAt[Op.gte] = new Date(`${dataInicio}T00:00:00.000Z`);
+        where.createdAt[Op.gte] = inicioDoDiaBrasilia(dataInicio);
       }
       if (dataFim) {
-        where.createdAt[Op.lte] = new Date(`${dataFim}T23:59:59.999Z`);
+        where.createdAt[Op.lte] = fimDoDiaBrasilia(dataFim);
       }
     }
 
