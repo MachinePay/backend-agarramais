@@ -59,17 +59,80 @@ const requisitarPopup = async ({ cookies, loginUrl }, corpo) => {
   return html;
 };
 
+// Atributo de uma tag (aspas duplas, simples ou sem aspas).
+const atributo = (tag, nome) =>
+  tag.match(new RegExp(`\\s${nome}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"))
+    ?.slice(1)
+    .find((v) => v !== undefined);
+
+// Token do Mercado Pago na <option>: no value ou em algum data-*.
+const tokenDaOpcao = (abertura) => {
+  const candidatos = [
+    atributo(abertura, "value"),
+    ...[...abertura.matchAll(/\sdata-[\w-]+\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map(
+      (m) => m[1] ?? m[2],
+    ),
+  ].map((v) => decodificarHtml(v || "").trim());
+  return (
+    candidatos.find((v) => /^(APP_USR|TEST)-/i.test(v)) ||
+    candidatos.find((v) => v.length >= 30 && !/\s/.test(v)) ||
+    ""
+  );
+};
+
+const opcoesDoSelect = (select) =>
+  [...select.matchAll(/(<option\b[^>]*>)([\s\S]*?)(?=<option\b|<\/select>|$)/gi)]
+    .map(([, abertura, rotulo]) => ({
+      token: tokenDaOpcao(abertura),
+      nome: textoLimpo(rotulo.replace(/<\/option>[\s\S]*$/i, "")),
+    }))
+    .filter((cliente) => cliente.token && cliente.nome);
+
+const pareceLogin = (html) =>
+  /acao=login|name=["']?snh|type=["']?password/i.test(html) &&
+  !/<select/i.test(html);
+
+// A Machine Pay já mudou essa tela: procura primeiro o select conhecido
+// (id="cliente_criar"), depois qualquer select de "cliente", e por fim
+// qualquer select cujas opções carreguem token do Mercado Pago.
 const extrairClientes = (html) => {
-  const select = html.match(/<select[^>]*id="cliente_criar"[\s\S]*?<\/select>/i)?.[0];
-  if (!select) {
-    throw new Error(
-      "Não encontrei a lista de clientes na tela de Novo Caixa da Machine Pay.",
-    );
+  const selects = [...html.matchAll(/<select\b[^>]*>[\s\S]*?<\/select>/gi)].map((m) => m[0]);
+  const idOuNome = (s) => {
+    const abertura = s.match(/<select\b[^>]*>/i)[0];
+    return `${atributo(abertura, "id") || ""} ${atributo(abertura, "name") || ""}`.trim();
+  };
+  const ordenados = [
+    ...selects.filter((s) => /cliente_criar/i.test(idOuNome(s))),
+    ...selects.filter((s) => /client/i.test(idOuNome(s)) && !/cliente_criar/i.test(idOuNome(s))),
+    ...selects.filter((s) => !/client/i.test(idOuNome(s))),
+  ];
+  for (const select of ordenados) {
+    const opcoes = opcoesDoSelect(select);
+    if (opcoes.length) {
+      return opcoes.map((cliente) => ({ ...cliente, id: idDoToken(cliente.token) }));
+    }
   }
-  return [...select.matchAll(/<option[^>]*value="([^"]*)"[^>]*>([\s\S]*?)<\/option>/gi)]
-    .map(([, token, nome]) => ({ token: token.trim(), nome: textoLimpo(nome) }))
-    .filter((cliente) => cliente.token && cliente.nome)
-    .map((cliente) => ({ ...cliente, id: idDoToken(cliente.token) }));
+
+  // Não achou: explica o que veio (sem tokens) para o próximo ajuste.
+  let motivo;
+  if (pareceLogin(html)) {
+    motivo = "a Machine Pay devolveu a tela de login (a sessão não foi aceita no Novo Caixa)";
+  } else if (selects.length) {
+    motivo = `a tela tem ${selects.length} lista(s) (${selects
+      .map((s) => idOuNome(s) || "sem id")
+      .join(", ")}), mas nenhuma com os clientes`;
+  } else {
+    const titulo = textoLimpo(html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1] || "");
+    motivo = `a tela veio sem nenhuma lista${titulo ? ` (título: "${titulo}")` : ""}; os clientes podem estar sendo carregados depois, por script`;
+  }
+  console.error(
+    "[MachinePay Caixas] Lista de clientes não encontrada:",
+    semTokens(motivo),
+    `| ${html.length} caracteres`,
+  );
+  throw new Error(
+    `Não encontrei a lista de clientes na tela de Novo Caixa da Machine Pay: ${semTokens(motivo)}.`,
+  );
 };
 
 const carregarClientes = async ({ forcar = false } = {}) => {
