@@ -5,9 +5,9 @@ import { parsearPainelMaquinas } from "./machinePayPainelParser.js";
 // Criação de Loja + Caixa (Mercado Pago) pelo painel Machine Pay — mesma tela
 // do "☰ Menu → Novo Caixa → Preencher Dados" (popup lojaecaixa.php).
 //
-// O formulário do popup manda nome_loja, nome_caixa e o access_token do
-// Mercado Pago do cliente escolhido (cada <option> do select de clientes
-// carrega o token). Esses tokens NUNCA saem do backend: o navegador só vê o
+// Antes o formulário do popup mandava nome_loja, nome_caixa e o access_token
+// do Mercado Pago (cada <option> carregava o token); desde 12/2026 cada
+// formulário tem um select "idcliente" com o id do cliente. Esses tokens NUNCA saem do backend: o navegador só vê o
 // nome do cliente e um id derivado (hash) do token.
 
 const DEFAULT_LOGIN_URL = "https://www.cyberpix.com.br/pix-adesivo-clientes/";
@@ -42,8 +42,8 @@ const idDoToken = (token) =>
 
 let cacheClientes = null;
 
-const requisitarPopup = async ({ cookies, loginUrl }, corpo) => {
-  const resposta = await fetch(urlPopup(), {
+const requisitarPopup = async ({ cookies, loginUrl }, corpo, destino = urlPopup()) => {
+  const resposta = await fetch(destino, {
     method: corpo ? "POST" : "GET",
     headers: {
       Cookie: cookies,
@@ -92,6 +92,128 @@ const pareceLogin = (html) =>
   /acao=login|name=["']?snh|type=["']?password/i.test(html) &&
   !/<select/i.test(html);
 
+// ---- Formulários da tela Novo Caixa ----
+// Desde 12/2026 a tela tem um formulário por ação (buscar caixas, criar...),
+// cada um com seu select "idcliente" (value = id do cliente, sem token).
+// Em vez de adivinhar os nomes dos campos, lê os formulários da própria tela
+// e manda o que cada um pede.
+// Sem <form> na tela (campos soltos, enviados por script): trata a página
+// inteira como um formulário só.
+const lerFormularios = (html) => {
+  const forms = [...html.matchAll(/<form\b([^>]*)>([\s\S]*?)<\/form>/gi)];
+  return (forms.length ? forms : [[html, "", html]]).map(([, abertura, corpo]) => {
+    const campos = [];
+    for (const [tag] of corpo.matchAll(/<input\b[^>]*>/gi)) {
+      const nome = atributo(tag, "name");
+      if (!nome) continue;
+      campos.push({
+        tipo: (atributo(tag, "type") || "text").toLowerCase(),
+        nome,
+        valor: decodificarHtml(atributo(tag, "value") || ""),
+        id: atributo(tag, "id") || "",
+        placeholder: atributo(tag, "placeholder") || "",
+      });
+    }
+    const selects = [...corpo.matchAll(/<select\b[^>]*>[\s\S]*?<\/select>/gi)].map(([sel]) => {
+      const abertura = sel.match(/<select\b[^>]*>/i)[0];
+      return {
+        nome: atributo(abertura, "name") || "",
+        id: atributo(abertura, "id") || "",
+        opcoes: [...sel.matchAll(/(<option\b[^>]*>)([\s\S]*?)(?=<option\b|<\/select>|$)/gi)].map(
+          ([, ab, rotulo]) => ({
+            valor: decodificarHtml(atributo(ab, "value") ?? textoLimpo(rotulo)).trim(),
+            nome: textoLimpo(rotulo.replace(/<\/option>[\s\S]*$/i, "")),
+          }),
+        ),
+      };
+    });
+    const botoes = [
+      ...[...corpo.matchAll(/<button\b([^>]*)>([\s\S]*?)<\/button>/gi)].map(([, ab, texto]) => ({
+        nome: atributo(`<b ${ab}>`, "name") || "",
+        valor: decodificarHtml(atributo(`<b ${ab}>`, "value") || ""),
+        texto: textoLimpo(texto),
+        tipo: (atributo(`<b ${ab}>`, "type") || "submit").toLowerCase(),
+      })),
+      ...campos
+        .filter((c) => c.tipo === "submit")
+        .map((c) => ({ nome: c.nome, valor: c.valor, texto: c.valor, tipo: "submit" })),
+    ].filter((b) => b.tipo === "submit");
+    return {
+      action: atributo(`<f ${abertura}>`, "action") || "",
+      metodo: (atributo(`<f ${abertura}>`, "method") || "get").toLowerCase(),
+      campos: campos.filter((c) => c.tipo !== "submit"),
+      selects,
+      botoes,
+      texto: textoLimpo(corpo.replace(/<select[\s\S]*?<\/select>/gi, " ")).slice(0, 200),
+    };
+  });
+};
+
+const selectCliente = (form) =>
+  form.selects.find((sel) => /client/i.test(`${sel.nome} ${sel.id}`));
+
+const resumoFormularios = (forms) =>
+  forms
+    .map(
+      (f, i) =>
+        `form${i + 1}[${[
+          ...f.selects.map((x) => `select:${x.nome || x.id}`),
+          ...f.campos.map((c) => `${c.tipo}:${c.nome}`),
+          ...f.botoes.map((b) => `botão:${b.nome || "-"}(${b.texto})`),
+        ].join(" ")}]`,
+    )
+    .join(" ");
+
+const clientesPorId = (html) => {
+  const vistos = new Map();
+  for (const form of lerFormularios(html)) {
+    const sel = selectCliente(form);
+    if (!sel) continue;
+    for (const op of sel.opcoes) {
+      if (!op.valor || op.valor === "0" || !op.nome) continue;
+      if (/^(selecione|escolha|--)/i.test(op.nome)) continue;
+      if (!vistos.has(op.valor)) vistos.set(op.valor, { id: op.valor, idcliente: op.valor, nome: op.nome });
+    }
+  }
+  return [...vistos.values()];
+};
+
+// Monta o envio de um formulário: campos escondidos com o valor da tela,
+// o cliente no select dele, os textos pedidos e o botão que dispara a ação.
+const envioDoFormulario = (form, { cliente, textos = {}, botao }) => {
+  const corpo = {};
+  for (const c of form.campos) {
+    if (c.tipo === "hidden") corpo[c.nome] = c.valor;
+  }
+  const sel = selectCliente(form);
+  if (sel?.nome) corpo[sel.nome] = cliente.idcliente;
+  for (const c of form.campos) {
+    if (c.tipo === "hidden" || c.tipo === "checkbox" || c.tipo === "radio") continue;
+    const chave = `${c.nome} ${c.id} ${c.placeholder}`;
+    for (const [padrao, valor] of Object.entries(textos)) {
+      if (new RegExp(padrao, "i").test(chave)) corpo[c.nome] = valor;
+    }
+  }
+  if (botao?.nome) corpo[botao.nome] = botao.valor;
+  const destino = form.action ? new URL(form.action, urlPopup()).toString() : urlPopup();
+  return { corpo, destino };
+};
+
+const acharFormulario = (forms, padrao) => {
+  for (const form of forms) {
+    if (!selectCliente(form)) continue;
+    const botao = form.botoes.find((b) => padrao.test(`${b.nome} ${b.texto} ${b.valor}`));
+    if (botao) return { form, botao };
+  }
+  for (const form of forms) {
+    if (!selectCliente(form)) continue;
+    if (padrao.test(`${form.action} ${form.texto} ${form.campos.map((c) => c.nome).join(" ")}`)) {
+      return { form, botao: form.botoes[0] };
+    }
+  }
+  return null;
+};
+
 // A Machine Pay já mudou essa tela: procura primeiro o select conhecido
 // (id="cliente_criar"), depois qualquer select de "cliente", e por fim
 // qualquer select cujas opções carreguem token do Mercado Pago.
@@ -112,6 +234,9 @@ const extrairClientes = (html) => {
       return opcoes.map((cliente) => ({ ...cliente, id: idDoToken(cliente.token) }));
     }
   }
+
+  const porId = clientesPorId(html);
+  if (porId.length) return porId;
 
   // Não achou: explica o que veio (sem tokens) para o próximo ajuste.
   let motivo;
@@ -140,8 +265,13 @@ const carregarClientes = async ({ forcar = false } = {}) => {
     return cacheClientes.lista;
   }
   const sessao = await loginMachinePay();
-  const lista = extrairClientes(await requisitarPopup(sessao));
-  cacheClientes = { lista, expiraEm: Date.now() + CACHE_CLIENTES_MS };
+  const html = await requisitarPopup(sessao);
+  const lista = extrairClientes(html);
+  cacheClientes = {
+    lista,
+    formularios: lerFormularios(html),
+    expiraEm: Date.now() + CACHE_CLIENTES_MS,
+  };
   return lista;
 };
 
@@ -169,10 +299,27 @@ export const listarClientesMachinePay = async () =>
 export const listarCaixasCliente = async (clienteId) => {
   const cliente = await obterCliente(clienteId);
   const sessao = await loginMachinePay();
-  const html = await requisitarPopup(sessao, {
-    access_token: cliente.token,
-    buscar_caixas: "",
-  });
+  let html;
+  if (cliente.token) {
+    html = await requisitarPopup(sessao, {
+      access_token: cliente.token,
+      buscar_caixas: "",
+    });
+  } else {
+    const forms = cacheClientes?.formularios || [];
+    const achado = acharFormulario(forms, /buscar|consultar|listar/i);
+    if (!achado) {
+      throw new Error(
+        `Não achei o formulário de Buscar Caixas na Machine Pay: ${resumoFormularios(forms) || "nenhum formulário"}.`,
+      );
+    }
+    const { corpo, destino } = envioDoFormulario(achado.form, {
+      cliente,
+      botao: achado.botao,
+    });
+    if (!achado.botao?.nome) corpo.buscar_caixas = "";
+    html = await requisitarPopup(sessao, corpo, destino);
+  }
 
   const lista = html.match(/id="caixasModal"[\s\S]*?<\/ul>/i)?.[0] || "";
   const caixas = [...lista.matchAll(/<li>([\s\S]*?)<\/li>/gi)]
@@ -205,11 +352,36 @@ export const criarLojaECaixa = async ({ clienteId, nome }) => {
 
   const cliente = await obterCliente(clienteId);
   const sessao = await loginMachinePay();
-  const html = await requisitarPopup(sessao, {
-    nome_loja: nomeLimpo,
-    nome_caixa: nomeLimpo,
-    access_token: cliente.token,
-  });
+  let html;
+  if (cliente.token) {
+    html = await requisitarPopup(sessao, {
+      nome_loja: nomeLimpo,
+      nome_caixa: nomeLimpo,
+      access_token: cliente.token,
+    });
+  } else {
+    const forms = cacheClientes?.formularios || [];
+    const achado =
+      forms
+        .filter((f) => selectCliente(f) && f.campos.some((c) => /loja|caixa/i.test(`${c.nome} ${c.id}`)))
+        .map((form) => ({
+          form,
+          botao: form.botoes.find((b) => /criar|cadastrar|salvar|gerar/i.test(`${b.nome} ${b.texto} ${b.valor}`)) || form.botoes[0],
+        }))[0] || acharFormulario(forms, /criar|cadastrar|novo/i);
+    if (!achado) {
+      const erro = new Error(
+        `Não achei o formulário de Criar Loja e Caixa na Machine Pay: ${resumoFormularios(forms) || "nenhum formulário"}.`,
+      );
+      erro.status = 502;
+      throw erro;
+    }
+    const { corpo, destino } = envioDoFormulario(achado.form, {
+      cliente,
+      textos: { "loja": nomeLimpo, "caixa": nomeLimpo },
+      botao: achado.botao,
+    });
+    html = await requisitarPopup(sessao, corpo, destino);
+  }
 
   const idCaixa = valorPorId(html, "idCaixa");
   const idLoja = valorPorId(html, "idLoja");
