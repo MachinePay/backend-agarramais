@@ -280,15 +280,23 @@ export const categoriaDoDia = (config, dia, feriados = new Map()) => {
 };
 
 // Resumo de um dia de trabalho. `batidas`: as válidas do dia.
-// situacao: FUTURO, SEM_CADASTRO, FOLGA, FERIADO, AGUARDANDO (hoje, ainda
-// não bateu), FALTA, EM_ANDAMENTO, INCOMPLETO ou COMPLETO.
+// situacao: FUTURO, SEM_CADASTRO, FERIAS, FOLGA, FERIADO, AGUARDANDO (hoje,
+// ainda não bateu), FALTA, EM_ANDAMENTO, INCOMPLETO ou COMPLETO.
+// `ferias`: Map dia -> { calendario, ... } dos dias de férias do funcionário
+// (contábeis ou informais). Dia de férias não tem jornada: trabalhar nele
+// paga como folga.
 // Pagamento do dia fechado: extraMinutos (com extraPercentual), diaria
 // (com valorDiaria) ou naoPagoMinutos (horas a mais já no salário).
 // saldoMinutos: extra (+) ou débito (-); null enquanto aberto/incompleto.
-export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados = new Map() }) => {
+export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados = new Map(), ferias = new Map() }) => {
   const ordenadas = [...batidas].sort((a, b) => new Date(a.dataHora) - new Date(b.dataHora));
   const hoje = diaEmBrasilia(agora);
-  const { categoria, regra, feriadoNome } = categoriaDoDia(config, dia, feriados);
+  const feriasDia = ferias.get(dia) || null;
+  let { categoria, regra, feriadoNome } = categoriaDoDia(config, dia, feriados);
+  if (feriasDia && categoria === "normal") {
+    categoria = "folga";
+    regra = config.regras.folga;
+  }
   // Só o dia normal tem jornada a cumprir (falta e débito)
   const diaDeTrabalho = categoria === "normal";
   const antesDoCadastro = Boolean(config.desde && dia < config.desde);
@@ -333,6 +341,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados 
   if (ordenadas.length === 0) {
     if (dia > hoje) situacao = "FUTURO";
     else if (antesDoCadastro) situacao = "SEM_CADASTRO";
+    else if (feriasDia) situacao = "FERIAS";
     else if (!diaDeTrabalho) situacao = categoria === "feriado" ? "FERIADO" : "FOLGA";
     else situacao = dia === hoje ? "AGUARDANDO" : "FALTA";
   } else if (emAndamento) situacao = "EM_ANDAMENTO";
@@ -370,7 +379,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados 
     : 0;
   const valorAlmoco = ordenadas.length ? config.valores.valorAlmoco || 0 : 0;
 
-  const fechado = ["COMPLETO", "FALTA", "FOLGA", "FERIADO", "SEM_CADASTRO"].includes(situacao);
+  const fechado = ["COMPLETO", "FALTA", "FERIAS", "FOLGA", "FERIADO", "SEM_CADASTRO"].includes(situacao);
   const saldoMinutos = fechado ? extraMinutos - debitoMinutos : null;
 
   // Atraso na entrada (dia normal com horário de entrada no cadastro)
@@ -398,7 +407,8 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados 
     avisos.push(`Almoço longo: ${almocoMinutos} min (combinado ${config.almocoMinutos})`);
   }
   if (foraDoLocal) avisos.push(`${foraDoLocal} batida(s) longe da loja`);
-  if (ordenadas.length && !diaDeTrabalho) {
+  if (ordenadas.length && feriasDia) avisos.push("Trabalhou num dia de férias");
+  else if (ordenadas.length && !diaDeTrabalho) {
     avisos.push(`${ROTULO_CATEGORIA[categoria]}${feriadoNome ? ` (${feriadoNome})` : ""}: ${descreverRegra(regra, config.valores)}`);
   }
   if (naoPagoMinutos && diaDeTrabalho) avisos.push(`Passou ${naoPagoMinutos} min da jornada (já incluso no salário)`);
@@ -408,6 +418,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados 
     diaDaSemana: diaDaSemana(dia),
     categoria,
     feriadoNome,
+    ferias: feriasDia ? { calendario: feriasDia.calendario } : null,
     diaDeTrabalho,
     batidas: ordenadas,
     situacao,
@@ -434,7 +445,7 @@ export const resumirDia = ({ dia, batidas, config, agora = new Date(), feriados 
 };
 
 // Mês inteiro de um funcionário (dias futuros aparecem como FUTURO) e totais
-export const montarMes = ({ mes, batidas, config, agora = new Date(), feriados = new Map() }) => {
+export const montarMes = ({ mes, batidas, config, agora = new Date(), feriados = new Map(), ferias = new Map() }) => {
   const { inicio, fim } = limitesDoMes(mes);
   const porDia = new Map();
   for (const batida of batidas) {
@@ -444,7 +455,7 @@ export const montarMes = ({ mes, batidas, config, agora = new Date(), feriados =
 
   const dias = [];
   for (let dia = inicio; dia <= fim; dia = somarDias(dia, 1)) {
-    dias.push(resumirDia({ dia, batidas: porDia.get(dia) || [], config, agora, feriados }));
+    dias.push(resumirDia({ dia, batidas: porDia.get(dia) || [], config, agora, feriados, ferias }));
   }
 
   const soma = (fn) => dias.reduce((total, d) => total + fn(d), 0);
@@ -467,6 +478,7 @@ export const montarMes = ({ mes, batidas, config, agora = new Date(), feriados =
     valorAlmocos: Number(soma((d) => d.valorAlmoco).toFixed(2)),
     diasTrabalhados: soma((d) => (d.batidas.length ? 1 : 0)),
     faltas: soma((d) => (d.situacao === "FALTA" ? 1 : 0)),
+    diasFerias: soma((d) => (d.ferias ? 1 : 0)),
     pendencias: soma((d) => (d.situacao === "INCOMPLETO" ? 1 : 0)),
     atrasos: soma((d) => (d.atrasoMinutos ? 1 : 0)),
     atrasoMinutos: soma((d) => d.atrasoMinutos),

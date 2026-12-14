@@ -22,6 +22,9 @@ router.put("/admin/funcionarios/:id", ...admin, registrarLog("PONTO_EDITAR_FUNCI
 router.get("/admin/feriados", ...admin, pontoController.listarFeriados);
 router.post("/admin/feriados", ...admin, pontoController.salvarFeriado);
 router.delete("/admin/feriados/:id", ...admin, pontoController.removerFeriado);
+router.get("/admin/ferias", ...admin, pontoController.listarFerias);
+router.post("/admin/ferias", ...admin, registrarLog("PONTO_LANCAR_FERIAS", "FeriasPonto"), pontoController.salvarFerias);
+router.delete("/admin/ferias/:id", ...admin, registrarLog("PONTO_REMOVER_FERIAS", "FeriasPonto"), pontoController.removerFerias);
 router.get("/admin/locais", ...admin, pontoController.listarLocais);
 router.get("/admin/resolver-link", ...admin, pontoController.resolverLinkMapa);
 router.post("/admin/locais", ...admin, pontoController.salvarLocal);

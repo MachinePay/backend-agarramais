@@ -4,6 +4,7 @@ import {
   UsuarioMachinePay,
   Loja,
   Maquina,
+  FeriasPonto,
 } from "../models/index.js";
 import { Op } from "sequelize";
 import { ROLES, ROLES_COM_LOJAS, fazPonto } from "../constants/roles.js";
@@ -162,6 +163,13 @@ export function lerJornadaPonto(body, atual = null) {
       if (!Number.isFinite(salario) || salario < 0) return { erro: "Salário inválido." };
       dados.salario = Number(salario.toFixed(2));
     }
+  }
+  // Data de admissão: base dos períodos aquisitivos das férias
+  if (body.dataAdmissao !== undefined) {
+    const data = String(body.dataAdmissao || "").trim();
+    if (data && !/^\d{4}-\d{2}-\d{2}$/.test(data)) return { erro: "Data de admissão inválida." };
+    if (data && data > diaEmBrasilia()) return { erro: "A data de admissão não pode ser no futuro." };
+    dados.dataAdmissao = data || null;
   }
   if (body.horarioSaida !== undefined) {
     const horario = String(body.horarioSaida || "").trim();
@@ -355,6 +363,16 @@ export const atualizarUsuario = async (req, res) => {
 
     const jornada = lerJornadaPonto(req.body, usuario);
     if (jornada.erro) return res.status(400).json({ error: jornada.erro });
+
+    // As férias contábeis ficam presas aos períodos da admissão atual
+    if (jornada.dados.dataAdmissao !== undefined && jornada.dados.dataAdmissao !== usuario.dataAdmissao) {
+      const contabeis = await FeriasPonto.count({ where: { usuarioId: usuario.id, calendario: "CONTABIL" } });
+      if (contabeis) {
+        return res.status(400).json({
+          error: "Não dá para mudar a admissão: esse funcionário já tem férias na contabilidade calculadas pela admissão atual. Remova-as em Ponto › Férias antes.",
+        });
+      }
+    }
 
     // Atualizar dados básicos
     await usuario.update({

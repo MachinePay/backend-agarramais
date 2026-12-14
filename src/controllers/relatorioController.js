@@ -1099,6 +1099,7 @@ export const alertasEstoque = async (req, res) => {
             codigo: maquina.codigo,
             nome: maquina.nome,
             loja: maquina.loja?.nome,
+            lojaId: maquina.lojaId ?? maquina.loja?.id ?? null,
           },
           produtos: produtosUnicos,
           estoqueAtual,
