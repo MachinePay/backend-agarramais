@@ -11,6 +11,9 @@ import { diaDaSemana, somarDias } from "./ponto.js";
 
 export const CALENDARIOS_FERIAS = ["CONTABIL", "INFORMAL"];
 export const TIPOS_FERIAS = ["GOZO", "VENDIDO"];
+// Período que já foi usado antes de o sistema existir: quita o saldo, mas
+// não tem datas, não vai para o ponto nem para a exportação.
+export const TIPO_JA_USADO = "JA_USADO";
 // "2026-12-09" -> "09/12/2026" (para as mensagens)
 const dataBr = (dia) => (dia ? `${dia.slice(8, 10)}/${dia.slice(5, 7)}/${dia.slice(0, 4)}` : "");
 
@@ -51,13 +54,14 @@ export const saldoDosPeriodos = (admissao, lancamentos, hoje) =>
     const doPeriodo = lancamentos.filter((l) => l.calendario === "CONTABIL" && l.periodoInicio === p.inicio);
     const gozados = doPeriodo.filter((l) => l.tipo === "GOZO").reduce((t, l) => t + l.dias, 0);
     const vendidos = doPeriodo.filter((l) => l.tipo === "VENDIDO").reduce((t, l) => t + l.dias, 0);
-    const saldo = Math.max(0, DIAS_POR_PERIODO - gozados - vendidos);
+    const jaUsados = doPeriodo.filter((l) => l.tipo === TIPO_JA_USADO).reduce((t, l) => t + l.dias, 0);
+    const saldo = Math.max(0, DIAS_POR_PERIODO - gozados - vendidos - jaUsados);
     let situacao;
     if (hoje <= p.fim) situacao = "ADQUIRINDO";
     else if (saldo === 0) situacao = "QUITADO";
     else if (hoje > p.limite) situacao = "VENCIDO";
     else situacao = "DISPONIVEL";
-    return { ...p, gozados, vendidos, saldo, fracoes: doPeriodo.filter((l) => l.tipo === "GOZO").length, situacao };
+    return { ...p, gozados, vendidos, jaUsados, saldo, fracoes: doPeriodo.filter((l) => l.tipo === "GOZO").length, situacao };
   });
 
 // Os dois dias antes de feriado ou do descanso semanal não podem ser o
