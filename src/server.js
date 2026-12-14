@@ -408,6 +408,11 @@ const startServer = async () => {
         ADD COLUMN IF NOT EXISTS "ponto_desde" DATE,
         ADD COLUMN IF NOT EXISTS "data_admissao" DATE;
     `);
+    // Férias: recesso da empresa (férias coletivas) agrupa os lançamentos
+    await sequelize.query(`
+      ALTER TABLE IF EXISTS "ferias_ponto"
+        ADD COLUMN IF NOT EXISTS "recesso_id" UUID;
+    `);
 
     await sequelize.query(`
       ALTER TYPE "enum_movimentacoes_veiculos_tipo" ADD VALUE IF NOT EXISTS 'abastecimento';

@@ -59,6 +59,13 @@ const FeriasPonto = sequelize.define(
       allowNull: true,
       field: "contabil_id",
     },
+    // Recesso da empresa (férias coletivas): todos os lançamentos do mesmo
+    // recesso têm o mesmo recessoId (dá para remover de todo mundo junto)
+    recessoId: {
+      type: DataTypes.UUID,
+      allowNull: true,
+      field: "recesso_id",
+    },
     observacao: {
       type: DataTypes.STRING(255),
       allowNull: true,

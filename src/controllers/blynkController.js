@@ -25,6 +25,7 @@ import {
 } from "../services/blynk.js";
 import { faturamentoDiaSimulado } from "../services/blynkSimulador.js";
 import { diaBrasilia, hojeBrasilia } from "../utils/dataBrasilia.js";
+import { obterIdsLojasTeste, pedeSemLojasTeste } from "../utils/lojasTeste.js";
 
 // Trocadoras de ficha das lojas no Blynk. Cada trocadora fica ligada a UMA
 // loja: a gravada na loja (lojas.blynk_device_id) ou, se não tiver, a que
@@ -327,7 +328,11 @@ const blynkController = {
       }
 
       const { lojas, dispositivos, porLoja, semLoja } = await carregarLigacoes();
-      const filtradas = lojas.filter((l) => !req.query.lojaId || l.id === req.query.lojaId);
+      // Dashboard (soma de todas as lojas): lojas de teste ficam de fora
+      const lojasTeste = pedeSemLojasTeste(req) ? new Set(await obterIdsLojasTeste()) : new Set();
+      const filtradas = lojas.filter(
+        (l) => (!req.query.lojaId || l.id === req.query.lojaId) && !lojasTeste.has(String(l.id)),
+      );
       const itens = itensLigados(filtradas, porLoja);
 
       await preencherHistoricoSimulado(itens.filter((i) => i.dispositivo), inicio, fim);
