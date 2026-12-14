@@ -1,5 +1,5 @@
 import { Op } from "sequelize";
-import { RegistroPonto, LocalPonto, Usuario, FeriadoPonto, ConfigPonto } from "../models/index.js";
+import { RegistroPonto, LocalPonto, Usuario, FeriadoPonto, ConfigPonto, FeriasPonto } from "../models/index.js";
 import { lerJornadaPonto } from "./usuarioController.js";
 import { ROLE_PONTO, fazPonto } from "../constants/roles.js";
 import {
@@ -22,6 +22,14 @@ import {
   montarMes,
   extrairCoordenadas,
 } from "../utils/ponto.js";
+import {
+  CALENDARIOS_FERIAS,
+  TIPOS_FERIAS,
+  diasEntre,
+  saldoDosPeriodos,
+  conferirLancamento,
+  datasDaContabilidade,
+} from "../utils/ferias.js";
 
 // Domínios aceitos ao seguir um link de mapa (google.com, google.com.br,
 // maps.app.goo.gl, goo.gl...)
@@ -60,6 +68,7 @@ const ATRIBUTOS_USUARIO = [
   "role",
   "batePonto",
   "pontoDesde",
+  "dataAdmissao",
   "regrasPonto",
   "valoresPonto",
   "salario",
@@ -137,20 +146,46 @@ const carregarFeriados = async (inicio, fim) =>
     await FeriadoPonto.findAll({ where: { data: { [Op.between]: [inicio, fim] } }, attributes: ["data", "nome"], raw: true }),
   );
 
+// Dias de férias do calendário informal (o que vale para o ponto) entre
+// dois dias: Map usuarioId -> Map dia -> { calendario, id }
+const carregarFerias = async (usuarioIds, inicio, fim) => {
+  const mapa = new Map();
+  if (!usuarioIds.length) return mapa;
+  const lista = await FeriasPonto.findAll({
+    where: {
+      usuarioId: { [Op.in]: usuarioIds },
+      calendario: "INFORMAL",
+      tipo: "GOZO",
+      dataInicio: { [Op.lte]: fim },
+      dataFim: { [Op.gte]: inicio },
+    },
+    raw: true,
+  });
+  for (const f of lista) {
+    if (!mapa.has(f.usuarioId)) mapa.set(f.usuarioId, new Map());
+    const dias = mapa.get(f.usuarioId);
+    const de = f.dataInicio > inicio ? f.dataInicio : inicio;
+    const ate = f.dataFim < fim ? f.dataFim : fim;
+    for (let dia = de; dia <= ate; dia = somarDias(dia, 1)) dias.set(dia, { calendario: f.calendario, id: f.id });
+  }
+  return mapa;
+};
+const SEM_FERIAS = new Map();
+
 // Situação do funcionário agora. status:
 // TRABALHANDO, ALMOCO, ENCERROU, PENDENTE (jornada esquecida aberta),
-// ATRASADO, AGUARDANDO (ainda não bateu) ou FOLGA
-const situacaoAgora = (usuario, batidas, agora = new Date(), feriados = new Map(), geral = {}) => {
+// ATRASADO, AGUARDANDO (ainda não bateu), FERIAS ou FOLGA
+const situacaoAgora = (usuario, batidas, agora = new Date(), feriados = new Map(), geral = {}, ferias = SEM_FERIAS) => {
   const config = configPonto(usuario, geral);
   const hoje = diaEmBrasilia(agora);
   const ontem = somarDias(hoje, -1);
   const doDia = (dia) => batidas.filter((b) => b.dataReferencia === dia);
-  const resumoOntem = resumirDia({ dia: ontem, batidas: doDia(ontem), config, agora, feriados });
+  const resumoOntem = resumirDia({ dia: ontem, batidas: doDia(ontem), config, agora, feriados, ferias });
   // Jornada aberta desde ontem (virou a meia-noite trabalhando) conta como a atual
   const dia =
     resumoOntem.situacao === "EM_ANDAMENTO"
       ? resumoOntem
-      : resumirDia({ dia: hoje, batidas: doDia(hoje), config, agora, feriados });
+      : resumirDia({ dia: hoje, batidas: doDia(hoje), config, agora, feriados, ferias });
   const ultima = dia.batidas[dia.batidas.length - 1] || null;
 
   let status;
@@ -158,6 +193,7 @@ const situacaoAgora = (usuario, batidas, agora = new Date(), feriados = new Map(
   if (dia.situacao === "EM_ANDAMENTO") status = ultima.tipo === "SAIDA_ALMOCO" ? "ALMOCO" : "TRABALHANDO";
   else if (dia.situacao === "COMPLETO") status = "ENCERROU";
   else if (dia.situacao === "INCOMPLETO") status = "PENDENTE";
+  else if (dia.ferias) status = "FERIAS";
   else if (!dia.diaDeTrabalho) status = "FOLGA";
   else {
     status = "AGUARDANDO";
@@ -216,6 +252,7 @@ const pontoController = {
         agora,
         await carregarFeriados(somarDias(hoje, -1), hoje),
         await carregarPagamentoGeral(),
+        (await carregarFerias([usuario.id], somarDias(hoje, -1), hoje)).get(usuario.id),
       );
       res.json({
         usuario: { id: usuario.id, nome: usuario.nome },
@@ -343,8 +380,9 @@ const pontoController = {
       const porUsuario = agruparPorUsuario(batidas);
       const feriados = await carregarFeriados(somarDias(hoje, -1), hoje);
       const geral = await carregarPagamentoGeral();
+      const ferias = await carregarFerias(funcionarios.map((f) => f.id), somarDias(hoje, -1), hoje);
       const lista = funcionarios.map((funcionario) => {
-        const s = situacaoAgora(funcionario, porUsuario.get(funcionario.id) || [], agora, feriados, geral);
+        const s = situacaoAgora(funcionario, porUsuario.get(funcionario.id) || [], agora, feriados, geral, ferias.get(funcionario.id));
         return {
           usuario: usuarioPublico(funcionario),
           status: s.status,
@@ -379,6 +417,7 @@ const pontoController = {
       const porUsuario = agruparPorUsuario(batidas);
       const feriados = await carregarFeriados(inicio, limitesDoMes(mes).fim);
       const geral = await carregarPagamentoGeral();
+      const ferias = await carregarFerias(funcionarios.map((f) => f.id), inicio, limitesDoMes(mes).fim);
       const linhas = funcionarios.map((funcionario) => {
         const resultado = montarMes({
           mes,
@@ -386,6 +425,7 @@ const pontoController = {
           config: configPonto(funcionario, geral),
           agora,
           feriados,
+          ferias: ferias.get(funcionario.id),
         });
         return { usuario: usuarioPublico(funcionario), totais: resultado.totais };
       });
@@ -415,6 +455,7 @@ const pontoController = {
         config: configPonto(usuario, await carregarPagamentoGeral()),
         agora,
         feriados: await carregarFeriados(inicio, limitesDoMes(mes).fim),
+        ferias: (await carregarFerias([usuario.id], inicio, limitesDoMes(mes).fim)).get(usuario.id),
       });
       const removidas = todas.filter((b) => b.removida && b.dataReferencia.startsWith(mes));
       res.json({ usuario: usuarioPublico(usuario), ...resultado, removidas });
@@ -598,7 +639,8 @@ const pontoController = {
         where: { id: req.params.id, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] },
       });
       if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
-      const { regrasPonto, valoresPonto, batePonto, role, ...jornadaBody } = req.body;
+      // Admissão só pelo cadastro do usuário (confere as férias contábeis)
+      const { regrasPonto, valoresPonto, batePonto, role, dataAdmissao, ...jornadaBody } = req.body;
       const jornada = lerJornadaPonto(jornadaBody, usuario);
       if (jornada.erro) return res.status(400).json({ error: jornada.erro });
       const dados = { ...jornada.dados };
@@ -660,6 +702,141 @@ const pontoController = {
     } catch (error) {
       console.error("Erro ao remover feriado:", error);
       res.status(500).json({ error: "Erro ao remover o feriado" });
+    }
+  },
+
+  // ---------- Férias ----------
+
+  // Tudo de férias: cada funcionário com a admissão e o saldo de cada
+  // período aquisitivo, e todos os lançamentos (contábeis e informais)
+  async listarFerias(req, res) {
+    try {
+      const hoje = diaEmBrasilia();
+      const funcionarios = await funcionariosDoPonto();
+      const lancamentos = funcionarios.length
+        ? await FeriasPonto.findAll({
+            where: { usuarioId: { [Op.in]: funcionarios.map((f) => f.id) } },
+            include: [{ model: Usuario, as: "criadoPor", attributes: ["id", "nome"] }],
+            order: [["dataInicio", "ASC"], ["createdAt", "ASC"]],
+          })
+        : [];
+      const lista = lancamentos.map((l) => ({ ...l.toJSON(), ...datasDaContabilidade(l) }));
+      res.json({
+        hoje,
+        funcionarios: funcionarios.map((f) => ({
+          usuario: { id: f.id, nome: f.nome, dataAdmissao: f.dataAdmissao, role: f.role },
+          periodos: saldoDosPeriodos(f.dataAdmissao, lista.filter((l) => l.usuarioId === f.id), hoje),
+        })),
+        lancamentos: lista,
+      });
+    } catch (error) {
+      console.error("Erro ao listar férias:", error);
+      res.status(500).json({ error: "Erro ao carregar as férias" });
+    }
+  },
+
+  // Lançar férias. { usuarioId, calendario, tipo, dataInicio, dataFim (gozo),
+  // dias (vendido), periodoInicio (contábil), observacao, confirmar }.
+  // Com algo fora da CLT e sem `confirmar`, não salva: devolve
+  // { precisaConfirmar, avisos } para o admin confirmar.
+  async salvarFerias(req, res) {
+    try {
+      const { usuarioId, calendario, tipo, dataInicio, dataFim, periodoInicio } = req.body;
+      const observacao = texto(req.body.observacao, 255);
+      if (!CALENDARIOS_FERIAS.includes(calendario)) return res.status(400).json({ error: "Escolha o calendário." });
+      if (!TIPOS_FERIAS.includes(tipo)) return res.status(400).json({ error: "Escolha se tirou ou vendeu." });
+      if (tipo === "VENDIDO" && calendario !== "CONTABIL") {
+        return res.status(400).json({ error: "Venda de férias só no calendário da contabilidade." });
+      }
+      const usuario = await Usuario.findOne({
+        where: { id: usuarioId, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] },
+        attributes: ATRIBUTOS_USUARIO,
+      });
+      if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
+
+      const novo = { usuarioId, calendario, tipo, observacao, criadoPorId: req.usuario.id };
+      if (tipo === "GOZO") {
+        if (!DIA_VALIDO.test(dataInicio || "") || !DIA_VALIDO.test(dataFim || "")) {
+          return res.status(400).json({ error: "Informe o primeiro e o último dia." });
+        }
+        if (dataFim < dataInicio) return res.status(400).json({ error: "O último dia vem antes do primeiro." });
+        Object.assign(novo, { dataInicio, dataFim, dias: diasEntre(dataInicio, dataFim) });
+        if (novo.dias > 60) return res.status(400).json({ error: "Período longo demais. Confira as datas." });
+      } else {
+        const dias = Math.round(Number(req.body.dias));
+        if (!Number.isFinite(dias) || dias < 1) return res.status(400).json({ error: "Informe quantos dias vendeu." });
+        Object.assign(novo, { dataInicio: null, dataFim: null, dias });
+      }
+      if (calendario === "CONTABIL") {
+        if (!DIA_VALIDO.test(periodoInicio || "")) return res.status(400).json({ error: "Escolha o período aquisitivo." });
+        novo.periodoInicio = periodoInicio;
+      }
+
+      const hoje = diaEmBrasilia();
+      const outros = await FeriasPonto.findAll({ where: { usuarioId }, raw: true });
+      const feriados = novo.dataInicio
+        ? await carregarFeriados(novo.dataInicio, somarDias(novo.dataInicio, 2))
+        : new Map();
+      const conferencia = conferirLancamento({
+        novo,
+        outros,
+        admissao: usuario.dataAdmissao,
+        hoje,
+        feriados,
+        diasTrabalho: configPonto(usuario).diasTrabalho,
+      });
+      if (conferencia.erro) return res.status(400).json({ error: conferencia.erro });
+      if (conferencia.avisos.length && req.body.confirmar !== true) {
+        return res.json({ precisaConfirmar: true, avisos: conferencia.avisos });
+      }
+
+      const transaction = await FeriasPonto.sequelize.transaction();
+      try {
+        const ferias = await FeriasPonto.create(novo, { transaction });
+        // Férias contábeis tiradas: por padrão o informal (ponto) fica igual.
+        // Se já tem informal nesses dias, não duplica.
+        let copiaInformal = false;
+        if (calendario === "CONTABIL" && tipo === "GOZO" && req.body.copiarInformal !== false) {
+          const choque = outros.some(
+            (o) => o.calendario === "INFORMAL" && o.tipo === "GOZO" && o.dataInicio <= novo.dataFim && o.dataFim >= novo.dataInicio,
+          );
+          if (!choque) {
+            await FeriasPonto.create(
+              { ...novo, calendario: "INFORMAL", periodoInicio: null, contabilId: ferias.id },
+              { transaction },
+            );
+            copiaInformal = true;
+          }
+        }
+        await transaction.commit();
+        res.status(201).json({
+          ferias: { ...ferias.toJSON(), ...datasDaContabilidade(ferias) },
+          avisos: conferencia.avisos,
+          copiaInformal,
+        });
+      } catch (error) {
+        if (!transaction.finished) await transaction.rollback();
+        throw error;
+      }
+    } catch (error) {
+      console.error("Erro ao salvar férias:", error);
+      res.status(500).json({ error: "Erro ao salvar as férias" });
+    }
+  },
+
+  async removerFerias(req, res) {
+    try {
+      const ferias = await FeriasPonto.findByPk(req.params.id);
+      if (!ferias) return res.status(404).json({ error: "Férias não encontradas" });
+      // Remover as contábeis leva junto a cópia informal (se ainda existir)
+      await FeriasPonto.sequelize.transaction(async (transaction) => {
+        await FeriasPonto.destroy({ where: { contabilId: ferias.id }, transaction });
+        await ferias.destroy({ transaction });
+      });
+      res.json({ ok: true });
+    } catch (error) {
+      console.error("Erro ao remover férias:", error);
+      res.status(500).json({ error: "Erro ao remover as férias" });
     }
   },
 

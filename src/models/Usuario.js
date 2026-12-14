@@ -53,6 +53,12 @@ const Usuario = sequelize.define(
       allowNull: true,
       field: "ponto_desde",
     },
+    // Data de admissão: base dos períodos aquisitivos das férias
+    dataAdmissao: {
+      type: DataTypes.DATEONLY,
+      allowNull: true,
+      field: "data_admissao",
+    },
     // Jornada combinada com o funcionário (para o ponto)
     jornadaDiariaMinutos: {
       type: DataTypes.INTEGER,

@@ -42,6 +42,7 @@ import LocalPonto from "./LocalPonto.js";
 import RegistroPonto from "./RegistroPonto.js";
 import FeriadoPonto from "./FeriadoPonto.js";
 import ConfigPonto from "./ConfigPonto.js";
+import FeriasPonto from "./FeriasPonto.js";
 import BlynkLeituraDiaria from "./BlynkLeituraDiaria.js";
 // Movimentação de Veículo -> Veículo e Usuário
 MovimentacaoVeiculo.belongsTo(Veiculo, {
@@ -483,9 +484,12 @@ RegistroPonto.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor" })
 RegistroPonto.belongsTo(Usuario, { foreignKey: "removidaPorId", as: "removidaPor" });
 RegistroPonto.belongsTo(LocalPonto, { foreignKey: "localPontoId", as: "local" });
 Usuario.hasMany(RegistroPonto, { foreignKey: "usuarioId", as: "registrosPonto" });
+FeriasPonto.belongsTo(Usuario, { foreignKey: "usuarioId", as: "usuario" });
+FeriasPonto.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor" });
 
 export {
   ConfigPonto,
+  FeriasPonto,
   BlynkLeituraDiaria,
   FeriadoPonto,
   LocalPonto,
