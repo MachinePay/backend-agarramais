@@ -861,7 +861,7 @@ const pontoController = {
           }
           const outros = await FeriasPonto.findAll({ where: { usuarioId: f.id }, raw: true, transaction });
           const periodos = saldoDosPeriodos(f.dataAdmissao, outros, hoje);
-          const periodo = periodoParaRecesso(periodos, dias);
+          const periodo = periodoParaRecesso(periodos, dias, dataInicio);
           if (!periodo) {
             const saldo = periodos.reduce((t, p) => Math.max(t, p.saldo), 0);
             pulados.push({ nome: f.nome, motivo: `sem saldo para ${dias} dias (maior saldo: ${saldo})` });

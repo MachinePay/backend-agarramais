@@ -131,12 +131,13 @@ export const conferirLancamento = ({ novo, outros, admissao, hoje, feriados = ne
   return { avisos };
 };
 
-// Período de onde sai o recesso da empresa: o mais antigo já completo com
-// saldo para todos os dias; senão o que está correndo (férias antecipadas).
-// null se nenhum tiver saldo.
-export const periodoParaRecesso = (periodos, dias) =>
-  periodos.find((p) => p.situacao !== "ADQUIRINDO" && p.saldo >= dias) ||
+// Período de onde sai o recesso da empresa: o período atual (o que está
+// correndo no primeiro dia do recesso, ou o que está sendo adquirido hoje).
+// Sem saldo nele, o mais recente que tiver. null se nenhum tiver saldo.
+export const periodoParaRecesso = (periodos, dias, dataInicio) =>
+  periodos.find((p) => dataInicio && p.inicio <= dataInicio && p.fim >= dataInicio && p.saldo >= dias) ||
   periodos.find((p) => p.situacao === "ADQUIRINDO" && p.saldo >= dias) ||
+  [...periodos].reverse().find((p) => p.saldo >= dias) ||
   null;
 
 // Datas que a contabilidade precisa de cada férias tiradas
