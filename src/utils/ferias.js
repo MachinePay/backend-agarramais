@@ -127,6 +127,14 @@ export const conferirLancamento = ({ novo, outros, admissao, hoje, feriados = ne
   return { avisos };
 };
 
+// Período de onde sai o recesso da empresa: o mais antigo já completo com
+// saldo para todos os dias; senão o que está correndo (férias antecipadas).
+// null se nenhum tiver saldo.
+export const periodoParaRecesso = (periodos, dias) =>
+  periodos.find((p) => p.situacao !== "ADQUIRINDO" && p.saldo >= dias) ||
+  periodos.find((p) => p.situacao === "ADQUIRINDO" && p.saldo >= dias) ||
+  null;
+
 // Datas que a contabilidade precisa de cada férias tiradas
 export const datasDaContabilidade = (lancamento) =>
   lancamento.tipo === "GOZO"

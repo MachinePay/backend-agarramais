@@ -29,7 +29,9 @@ import {
   saldoDosPeriodos,
   conferirLancamento,
   datasDaContabilidade,
+  periodoParaRecesso,
 } from "../utils/ferias.js";
+import { randomUUID } from "node:crypto";
 
 // Domínios aceitos ao seguir um link de mapa (google.com, google.com.br,
 // maps.app.goo.gl, goo.gl...)
@@ -821,6 +823,106 @@ const pontoController = {
     } catch (error) {
       console.error("Erro ao salvar férias:", error);
       res.status(500).json({ error: "Erro ao salvar as férias" });
+    }
+  },
+
+  // Recesso da empresa (férias coletivas): os mesmos dias para todos (ou
+  // para os escolhidos em usuarioIds), descontando das férias contábeis de
+  // cada um, com a cópia no informal (ponto). Quem não dá (sem admissão,
+  // sem saldo, já tem férias nesses dias) fica de fora e volta na resposta.
+  // { dataInicio, dataFim, observacao, usuarioIds? }
+  async lancarRecesso(req, res) {
+    try {
+      const { dataInicio, dataFim } = req.body;
+      const observacao = texto(req.body.observacao, 255) || "Recesso da empresa";
+      if (!DIA_VALIDO.test(dataInicio || "") || !DIA_VALIDO.test(dataFim || "")) {
+        return res.status(400).json({ error: "Informe o primeiro e o último dia do recesso." });
+      }
+      if (dataFim < dataInicio) return res.status(400).json({ error: "O último dia vem antes do primeiro." });
+      const dias = diasEntre(dataInicio, dataFim);
+      if (dias > 30) return res.status(400).json({ error: "O recesso não pode passar de 30 dias." });
+
+      const escolhidos = Array.isArray(req.body.usuarioIds) ? new Set(req.body.usuarioIds.map(String)) : null;
+      const funcionarios = (await funcionariosDoPonto()).filter((f) => !escolhidos || escolhidos.has(String(f.id)));
+      if (!funcionarios.length) return res.status(400).json({ error: "Escolha pelo menos um funcionário." });
+
+      const hoje = diaEmBrasilia();
+      const feriados = await carregarFeriados(dataInicio, somarDias(dataInicio, 2));
+      const recessoId = randomUUID();
+      const criados = [];
+      const pulados = [];
+
+      await FeriasPonto.sequelize.transaction(async (transaction) => {
+        for (const f of funcionarios) {
+          if (!f.dataAdmissao) {
+            pulados.push({ nome: f.nome, motivo: "sem data de admissão no cadastro" });
+            continue;
+          }
+          const outros = await FeriasPonto.findAll({ where: { usuarioId: f.id }, raw: true, transaction });
+          const periodos = saldoDosPeriodos(f.dataAdmissao, outros, hoje);
+          const periodo = periodoParaRecesso(periodos, dias);
+          if (!periodo) {
+            const saldo = periodos.reduce((t, p) => Math.max(t, p.saldo), 0);
+            pulados.push({ nome: f.nome, motivo: `sem saldo para ${dias} dias (maior saldo: ${saldo})` });
+            continue;
+          }
+          const novo = {
+            usuarioId: f.id,
+            calendario: "CONTABIL",
+            tipo: "GOZO",
+            dataInicio,
+            dataFim,
+            dias,
+            periodoInicio: periodo.inicio,
+            observacao,
+            recessoId,
+            criadoPorId: req.usuario.id,
+          };
+          const conferencia = conferirLancamento({
+            novo,
+            outros,
+            admissao: f.dataAdmissao,
+            hoje,
+            feriados,
+            diasTrabalho: configPonto(f).diasTrabalho,
+          });
+          if (conferencia.erro) {
+            pulados.push({ nome: f.nome, motivo: conferencia.erro });
+            continue;
+          }
+          const contabil = await FeriasPonto.create(novo, { transaction });
+          const choqueInformal = outros.some(
+            (o) => o.calendario === "INFORMAL" && o.tipo === "GOZO" && o.dataInicio <= dataFim && o.dataFim >= dataInicio,
+          );
+          if (!choqueInformal) {
+            await FeriasPonto.create(
+              { ...novo, calendario: "INFORMAL", periodoInicio: null, contabilId: contabil.id },
+              { transaction },
+            );
+          }
+          criados.push({ nome: f.nome, periodoInicio: periodo.inicio, avisos: conferencia.avisos });
+        }
+      });
+
+      if (!criados.length) {
+        return res.status(400).json({ error: "Ninguém recebeu o recesso.", pulados });
+      }
+      res.status(201).json({ recessoId, dias, criados, pulados });
+    } catch (error) {
+      console.error("Erro ao lançar recesso:", error);
+      res.status(500).json({ error: "Erro ao lançar o recesso" });
+    }
+  },
+
+  // Remove o recesso de todo mundo (contábil e informal)
+  async removerRecesso(req, res) {
+    try {
+      const removidos = await FeriasPonto.destroy({ where: { recessoId: req.params.recessoId } });
+      if (!removidos) return res.status(404).json({ error: "Recesso não encontrado" });
+      res.json({ ok: true, removidos });
+    } catch (error) {
+      console.error("Erro ao remover recesso:", error);
+      res.status(500).json({ error: "Erro ao remover o recesso" });
     }
   },
 
