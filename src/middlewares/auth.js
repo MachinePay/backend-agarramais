@@ -9,8 +9,13 @@ const ROTAS_DO_PONTO = new Set([
   "GET /api/ponto/meu",
   "POST /api/ponto/batidas",
 ]);
-const rotaLiberadaParaPonto = (req) =>
-  ROTAS_DO_PONTO.has(`${req.method} ${req.originalUrl.split("?")[0].replace(/\/+$/, "")}`);
+// Minhas tarefas: ver as próprias e aceitar, recusar ou marcar feito
+const TAREFAS_DO_PONTO = [/^GET \/api\/tarefas$/, /^POST \/api\/tarefas\/\d+\/(aceitar|recusar|feito)$/];
+
+const rotaLiberadaParaPonto = (req) => {
+  const rota = `${req.method} ${req.originalUrl.split("?")[0].replace(/\/+$/, "")}`;
+  return ROTAS_DO_PONTO.has(rota) || TAREFAS_DO_PONTO.some((re) => re.test(rota));
+};
 
 // US01 - Middleware de Autenticação
 export const autenticar = async (req, res, next) => {

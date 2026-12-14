@@ -43,6 +43,9 @@ import RegistroPonto from "./RegistroPonto.js";
 import FeriadoPonto from "./FeriadoPonto.js";
 import ConfigPonto from "./ConfigPonto.js";
 import FeriasPonto from "./FeriasPonto.js";
+import Tarefa from "./Tarefa.js";
+import TarefaRepeticao from "./TarefaRepeticao.js";
+import PeriodoCalendario from "./PeriodoCalendario.js";
 import BlynkLeituraDiaria from "./BlynkLeituraDiaria.js";
 // Movimentação de Veículo -> Veículo e Usuário
 MovimentacaoVeiculo.belongsTo(Veiculo, {
@@ -486,10 +489,17 @@ RegistroPonto.belongsTo(LocalPonto, { foreignKey: "localPontoId", as: "local" })
 Usuario.hasMany(RegistroPonto, { foreignKey: "usuarioId", as: "registrosPonto" });
 FeriasPonto.belongsTo(Usuario, { foreignKey: "usuarioId", as: "usuario" });
 FeriasPonto.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor" });
+Tarefa.belongsTo(Usuario, { foreignKey: "criadoPorId", as: "criadoPor" });
+Tarefa.belongsTo(Usuario, { foreignKey: "feitaPorId", as: "feitaPor" });
+Tarefa.belongsTo(Loja, { foreignKey: "lojaId", as: "loja" });
+Tarefa.belongsTo(TarefaRepeticao, { foreignKey: "repeticaoId", as: "repeticao" });
 
 export {
   ConfigPonto,
   FeriasPonto,
+  Tarefa,
+  TarefaRepeticao,
+  PeriodoCalendario,
   BlynkLeituraDiaria,
   FeriadoPonto,
   LocalPonto,
