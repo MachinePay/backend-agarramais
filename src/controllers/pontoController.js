@@ -27,6 +27,7 @@ import {
   TIPOS_FERIAS,
   diasEntre,
   saldoDosPeriodos,
+  TIPO_JA_USADO,
   conferirLancamento,
   datasDaContabilidade,
   periodoParaRecesso,
@@ -923,6 +924,48 @@ const pontoController = {
     } catch (error) {
       console.error("Erro ao remover recesso:", error);
       res.status(500).json({ error: "Erro ao remover o recesso" });
+    }
+  },
+
+  // Marcar períodos como já usados antes do sistema: quita o saldo que
+  // sobra de cada um. { usuarioId, periodos: ["AAAA-MM-DD" (início), ...] }
+  async marcarFeriasJaUsadas(req, res) {
+    try {
+      const { usuarioId } = req.body;
+      const pedidos = [...new Set(Array.isArray(req.body.periodos) ? req.body.periodos : [])];
+      if (!pedidos.length) return res.status(400).json({ error: "Escolha o período." });
+      const usuario = await Usuario.findOne({
+        where: { id: usuarioId, [Op.or]: [{ role: ROLE_PONTO }, { batePonto: true }] },
+        attributes: ATRIBUTOS_USUARIO,
+      });
+      if (!usuario) return res.status(404).json({ error: "Funcionário não encontrado" });
+      if (!usuario.dataAdmissao) return res.status(400).json({ error: "Cadastre a data de admissão do funcionário." });
+
+      const outros = await FeriasPonto.findAll({ where: { usuarioId }, raw: true });
+      const periodos = saldoDosPeriodos(usuario.dataAdmissao, outros, diaEmBrasilia());
+      const novos = [];
+      for (const inicio of pedidos) {
+        const p = periodos.find((x) => x.inicio === inicio);
+        if (!p) return res.status(400).json({ error: "Período não encontrado." });
+        if (p.situacao === "ADQUIRINDO") return res.status(400).json({ error: "Esse período ainda está sendo adquirido." });
+        if (p.saldo <= 0) continue;
+        novos.push({
+          usuarioId,
+          calendario: "CONTABIL",
+          tipo: TIPO_JA_USADO,
+          dataInicio: null,
+          dataFim: null,
+          dias: p.saldo,
+          periodoInicio: p.inicio,
+          observacao: "Já usadas antes do sistema",
+          criadoPorId: req.usuario.id,
+        });
+      }
+      if (novos.length) await FeriasPonto.bulkCreate(novos);
+      res.status(201).json({ marcados: novos.length });
+    } catch (error) {
+      console.error("Erro ao marcar férias já usadas:", error);
+      res.status(500).json({ error: "Erro ao marcar as férias" });
     }
   },
 

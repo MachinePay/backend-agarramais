@@ -24,6 +24,7 @@ router.post("/admin/feriados", ...admin, pontoController.salvarFeriado);
 router.delete("/admin/feriados/:id", ...admin, pontoController.removerFeriado);
 router.get("/admin/ferias", ...admin, pontoController.listarFerias);
 router.post("/admin/ferias", ...admin, registrarLog("PONTO_LANCAR_FERIAS", "FeriasPonto"), pontoController.salvarFerias);
+router.post("/admin/ferias/ja-usadas", ...admin, registrarLog("PONTO_FERIAS_JA_USADAS", "FeriasPonto"), pontoController.marcarFeriasJaUsadas);
 router.post("/admin/ferias/recesso", ...admin, registrarLog("PONTO_LANCAR_RECESSO", "FeriasPonto"), pontoController.lancarRecesso);
 router.delete("/admin/ferias/recesso/:recessoId", ...admin, registrarLog("PONTO_REMOVER_RECESSO", "FeriasPonto"), pontoController.removerRecesso);
 router.delete("/admin/ferias/:id", ...admin, registrarLog("PONTO_REMOVER_FERIAS", "FeriasPonto"), pontoController.removerFerias);
